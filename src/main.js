@@ -5,7 +5,8 @@ import { buildOffice } from './office.js';
 import { Bot } from './bot.js';
 import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
 import { pollDelay } from './poll.js';
-import { lineFor, parseFeed, stateOf } from '../shared/status.js';
+import { lineFor, stateOf } from '../shared/status.js';
+import { loadFeed } from './feed.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -77,13 +78,17 @@ let feedFails = 0, heartbeatAt = null; const seenReport = {};
 async function fetchFeed(base) {
   const url = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
   const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
-  const j = parseFeed(await r.json(), ROSTER, Date.now()); if (!j) throw new Error('bad format'); return j;
+  return r.json();
 }
 async function pollFeed() {
-  let j = null, fromWorker = false;
-  for (const u of feedUrls) { try { j = await fetchFeed(u); fromWorker = u === WORKER_FEED; break; } catch { /* try the next source */ } }
-  if (!j) { feedFails++; return; }
+  const loaded = await loadFeed(feedUrls, ROSTER, Date.now(), fetchFeed);
+  if (!loaded.feed && !loaded.reached) { feedFails++; return; }
   feedFails = 0;
+  if (!loaded.feed) {   // the feeds answered but nobody has reported: back to the demo view
+    if (feedMode === 'live') { feedMode = 'demo'; firstLive = true; applyMode(); for (const b of bots) b.snap(); updateNote(); }
+    return;
+  }
+  const j = loaded.feed, fromWorker = loaded.url === WORKER_FEED;
   const wasDemo = feedMode === 'demo';
   feedMode = 'live';
   heartbeatAt = j.updatedAt || heartbeatAt || Date.now();
@@ -98,7 +103,7 @@ async function pollFeed() {
     if (to && to !== b && at > (seenReport[b.info.id] || 0) && !firstLive && wasDemo === false) handoffs.push([b, to]);
     if (at) seenReport[b.info.id] = at;
   }
-  for (const b of bots) if (!seen.has(b) && firstLive) setStatus(b, b.live, 'no_report', null, true);
+  for (const b of bots) if (!seen.has(b)) { setStatus(b, b.live, 'no_report', null, true); b.live.pr = null; b.live.lastWorkAt = null; }   // only the current feed counts
   applyMode();
   if (firstLive || wasDemo) { for (const b of bots) b.snap(); firstLive = false; }
   else for (const [from, to] of handoffs) if (!from.busy && from.atDesk && !to.simulating) from.startExcursion('handoff', desks[to.info.id].stand, 2.4, true);

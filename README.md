@@ -48,7 +48,7 @@ Format (the same as the Worker's feed):
 - Write it only with `node scripts/write-status.mjs --out status.json grace=reviewing ...`, which refuses anything but listed bots and codes. `node scripts/check-status.mjs status.json` checks a file and accepts only the exact bytes `write-status.mjs` produces; the "Status feed check" workflow runs it on the branch every hour.
 - The branch is public and keeps its history, so anything written there stays visible.
 - If the feed is more than 60 minutes old, the label changes to "Last update: <time> CT". Between 10 PM and 7 AM CT it also says "After hours".
-- If no feed can be loaded, the page shows the DEMO VIEW. To force the demo view: `?demo=1`.
+- A feed that can't be loaded, or has no reports from listed bots (for example an empty list), doesn't count: the page tries the next source, and shows the DEMO VIEW if none has reports. To force the demo view: `?demo=1`.
 
 ## Run it on your computer
 
