@@ -96,10 +96,10 @@ describe('parseFeed (what the page will render)', () => {
     for (const s of ['Smith', 'RSC', '1042', '＄', '＠', '<script', '1980', 'Main St']) expect(out).not.toContain(s);
   });
 
-  it('treats a feed whose entries are all unrecognised as no feed, so the page falls back', () => {
+  it('treats a feed with no recognised reports as no feed, so the page falls back', () => {
     const old = { updatedAt: '2026-12-17T15:35:00Z', bots: [{ id: '00000000-1111-4222-8333-444444444444', name: 'Grace', state: 'idle', line: 'Idle' }] };
     expect(parseFeed(old, BOTS, NOW)).toBeNull();
-    expect(parseFeed({ updatedAt: '2026-12-17T15:35:00Z', bots: [] }, BOTS, NOW)?.bots).toEqual([]);
+    expect(parseFeed({ updatedAt: '2026-12-17T15:35:00Z', bots: [] }, BOTS, NOW)).toBeNull();
   });
 
   it('expires stale entries the way the Worker does', () => {

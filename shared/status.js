@@ -78,7 +78,7 @@ export function effectiveCode(code, updatedAt, now) {
 
 /**
  * The page's gate: keep only entries for known bots with a known code, and only the fields the page uses.
- * A feed whose entries are all unrecognised (an old or foreign format) counts as no feed, so the page falls back.
+ * A feed with no recognised reports (empty, or an old or foreign format) counts as no feed, so the page falls back.
  * Stale entries expire here too, so the status-branch fallback ages like the Worker feed.
  * @param {unknown} feed @param {ReadonlyArray<string>} bots @param {number} now
  * @returns {{ updatedAt: number | null, lastReportAt: number | null, bots: Array<{ bot: string, code: string, handoffTo: string | null, updatedAt: number | null }> } | null}
@@ -94,7 +94,7 @@ export function parseFeed(feed, bots, now) {
     const to = code === e.code && typeof e.handoffTo === 'string' && bots.includes(e.handoffTo) && e.handoffTo !== e.bot ? e.handoffTo : null;
     out.push({ bot: e.bot, code, handoffTo: to, updatedAt });
   }
-  if (feed.bots.length > 0 && out.length === 0) return null;
+  if (out.length === 0) return null;
   return { updatedAt: time(feed.updatedAt), lastReportAt: time(feed.lastReportAt), bots: out };
 }
 
