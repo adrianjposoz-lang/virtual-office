@@ -59,13 +59,15 @@ describe('presenceCode and toPresence', () => {
 
 /**
  * A fake Graph + Entra. `presence` decides each presence reply from the ids sent and the call number.
+ * Like the Workers runtime's fetch, it refuses to be called as a method.
  * @param {{ presence?: (ids: string[], n: number) => Response | Promise<Response>, token?: (n: number) => Response }} [handlers]
  */
 function fakeGraph({ presence, token } = {}) {
   const calls = { token: /** @type {URLSearchParams[]} */ ([]), presence: /** @type {Array<{ ids: string[], auth: string }>} */ ([]) };
   const presenceReply = presence ?? ((ids) => Response.json({ value: ids.map((id) => ({ id, availability: 'Available', activity: 'Available' })) }));
-  /** @type {import('./graph.js').FetchLike} */
-  const fetchImpl = async (url, init) => {
+  /** @this {unknown} @param {string} url @param {RequestInit} [init] @returns {Promise<Response>} */
+  const fetchImpl = async function (url, init) {
+    if (this !== undefined) throw new TypeError('Illegal invocation');
     if (url === TOKEN_URL) {
       calls.token.push(new URLSearchParams(String(init?.body)));
       return token ? token(calls.token.length) : Response.json({ access_token: `token-${calls.token.length}`, expires_in: 3600 });
@@ -109,6 +111,15 @@ describe('getGraphToken', () => {
     const { fetchImpl } = fakeGraph({ token: () => Response.json({ error_description: `bad secret for ${CREDS.clientId}` }, { status: 401 }) });
     const err = await getGraphToken({ ...CREDS, fetchImpl }).catch((e) => e);
     expect(err.message).toBe('token request failed (401)');
+  });
+
+  it('rejects a token response without a usable token or lifetime', async () => {
+    for (const body of ['null', '[]', '{"access_token":"t"}', '{"access_token":"t","expires_in":0}', '{"access_token":"t","expires_in":"3600"}', '{"expires_in":3600}']) {
+      clearTokenCache();
+      const { fetchImpl } = fakeGraph({ token: () => new Response(body, { headers: { 'content-type': 'application/json' } }) });
+      const err = await getGraphToken({ ...CREDS, fetchImpl }).catch((e) => e);
+      expect(err.message).toBe('token response is malformed');
+    }
   });
 });
 
@@ -157,6 +168,15 @@ describe('fetchPresencesByUserIds', () => {
     expect(calls.presence.map((c) => c.auth)).toEqual(['Bearer token-1', 'Bearer token-2']);
   });
 
+  it('uses the refreshed token even when it is already inside the expiry buffer', async () => {
+    const { fetchImpl, calls } = fakeGraph({
+      token: (n) => Response.json({ access_token: `token-${n}`, expires_in: 60 }),
+      presence: (ids, n) => (n === 1 ? new Response(null, { status: 401 }) : Response.json({ value: ids.map((id) => ({ id, availability: 'Busy' })) })),
+    });
+    await fetchPresencesByUserIds({ ...CREDS, allowedUserIds: [guid(1)], fetchImpl, sleep: noSleep });
+    expect(calls.presence.map((c) => c.auth)).toEqual(['Bearer token-1', 'Bearer token-2']);
+  });
+
   it('gives up after a second 401 and reports the ids as failed', async () => {
     const { fetchImpl, calls } = fakeGraph({ presence: () => new Response(null, { status: 401 }) });
     const result = await fetchPresencesByUserIds({ ...CREDS, allowedUserIds: [guid(1)], fetchImpl, sleep: noSleep });
@@ -174,6 +194,39 @@ describe('fetchPresencesByUserIds', () => {
     const result = await fetchPresencesByUserIds({ ...CREDS, allowedUserIds: [guid(1)], fetchImpl, sleep: async (ms) => { waits.push(ms); } });
     expect(waits).toEqual([7000]);
     expect(result.presences).toEqual([{ userId: guid(1), code: 'offline' }]);
+  });
+
+  it('stops polling, without sending early, when Retry-After is longer than it will wait', async () => {
+    /** @type {number[]} */
+    const waits = [];
+    const allowedUserIds = Array.from({ length: 651 }, (_, i) => guid(i + 1));
+    const { fetchImpl, calls } = fakeGraph({ presence: () => new Response(null, { status: 429, headers: { 'retry-after': '300' } }) });
+    const result = await fetchPresencesByUserIds({ ...CREDS, allowedUserIds, fetchImpl, sleep: async (ms) => { waits.push(ms); } });
+    expect(calls.presence).toHaveLength(1);
+    expect(waits).toEqual([]);
+    expect(result).toEqual({ presences: [], failedUserIds: allowedUserIds, errors: ['presence request failed (429)'] });
+  });
+
+  it('retries a throttled or failing token endpoint like Graph itself', async () => {
+    /** @type {number[]} */
+    const waits = [];
+    const { fetchImpl, calls } = fakeGraph({
+      token: (n) => {
+        if (n === 1) return new Response(null, { status: 429, headers: { 'retry-after': '5' } });
+        if (n === 2) return new Response(null, { status: 503 });
+        return Response.json({ access_token: 'token-ok', expires_in: 3600 });
+      },
+    });
+    const result = await fetchPresencesByUserIds({ ...CREDS, allowedUserIds: [guid(1)], fetchImpl, sleep: async (ms) => { waits.push(ms); } });
+    expect(waits).toEqual([5000, 2000]);
+    expect(calls.presence.map((c) => c.auth)).toEqual(['Bearer token-ok']);
+    expect(result.presences).toEqual([{ userId: guid(1), code: 'available' }]);
+  });
+
+  it('reports a malformed presence response as failed', async () => {
+    const { fetchImpl } = fakeGraph({ presence: () => new Response('null', { headers: { 'content-type': 'application/json' } }) });
+    const result = await fetchPresencesByUserIds({ ...CREDS, allowedUserIds: [guid(1)], fetchImpl, sleep: noSleep });
+    expect(result).toEqual({ presences: [], failedUserIds: [guid(1)], errors: ['presence response is malformed'] });
   });
 
   it('retries transient 5xx and network errors with backoff', async () => {
@@ -246,7 +299,8 @@ describe('Central time days', () => {
     expect(new Date(startOfDay('2026-11-02')).toISOString()).toBe('2026-11-02T06:00:00.000Z');
     expect(dayOf('2026-03-09T04:59:59Z')).toBe('2026-03-08');
     expect(dayOf('2026-03-09T05:00:00Z')).toBe('2026-03-09');
-    expect(() => startOfDay('12/17/2026')).toThrow(RangeError);
+    for (const day of ['12/17/2026', '2026-02-29', '2026-04-31', '2026-13-01']) expect(() => startOfDay(day)).toThrow(RangeError);
+    expect(new Date(startOfDay('2028-02-29')).toISOString()).toBe('2028-02-29T06:00:00.000Z');
   });
 });
 
@@ -308,27 +362,34 @@ describe('dailyRollup', () => {
 });
 
 describe('pruneTransitions', () => {
+  // Dec 31, 6 AM Central: the 30 local days kept are Dec 2 to Dec 31, starting at Dec 2 midnight Central.
   const now = '2026-12-31T12:00:00.000Z';
-  const cutoff = '2026-12-01T12:00:00.000Z';
+  const cutoff = '2026-12-02T06:00:00.000Z';
+  const transitions = [
+    ...history('staff-001', [['2026-11-01T12:00:00.000Z', 'available'], ['2026-11-20T12:00:00.000Z', 'busy'], ['2026-12-02T15:00:00.000Z', 'in_meeting'], ['2026-12-02T16:00:00.000Z', 'away']]),
+    ...history('staff-002', [['2026-11-15T12:00:00.000Z', 'offline']]),
+    ...history('staff-003', [['2026-12-02T05:59:59.000Z', 'available']]),
+  ];
 
-  it('keeps 30 days by default and re-dates the last older code to the cutoff', () => {
-    const transitions = [
-      ...history('staff-001', [['2026-11-01T12:00:00.000Z', 'available'], ['2026-11-20T12:00:00.000Z', 'busy'], ['2026-12-10T12:00:00.000Z', 'away']]),
-      ...history('staff-002', [['2026-11-15T12:00:00.000Z', 'offline']]),
-      ...history('staff-003', [['2026-12-01T12:00:00.000Z', 'available']]),
-    ];
-    const pruned = pruneTransitions(transitions, { now });
-    expect(pruned).toEqual([
+  it('keeps the last 30 whole Central days and re-dates each user\'s earlier code to the cutoff', () => {
+    expect(pruneTransitions(transitions, { now })).toEqual([
       { userId: 'staff-001', code: 'busy', changedAt: cutoff },
-      { userId: 'staff-001', code: 'away', changedAt: '2026-12-10T12:00:00.000Z' },
+      { userId: 'staff-002', code: 'offline', changedAt: cutoff },
       { userId: 'staff-003', code: 'available', changedAt: cutoff },
+      ...transitions.filter((t) => t.changedAt.startsWith('2026-12-02T1')),
     ]);
-    expect(pruned.every((t) => Date.parse(t.changedAt) >= Date.parse(cutoff))).toBe(true);
+  });
+
+  it('changes nothing on a second run, for rollups, or for an unchanged poll after a restart', () => {
+    const pruned = pruneTransitions(transitions, { now });
     expect(pruneTransitions(pruned, { now })).toEqual(pruned);
+    expect(dailyRollup(pruned, '2026-12-02')).toEqual(dailyRollup(transitions, '2026-12-02'));
+    const poll = [{ userId: 'staff-001', code: /** @type {const} */ ('away') }, { userId: 'staff-002', code: /** @type {const} */ ('offline') }];
+    expect(recordTransitions(latestCodes(pruned), poll, now).transitions).toEqual([]);
   });
 
   it('honours a custom retention window', () => {
-    const transitions = history('staff-001', [['2026-12-20T12:00:00.000Z', 'available'], ['2026-12-30T12:00:00.000Z', 'offline']]);
-    expect(pruneTransitions(transitions, { now, retentionDays: 7 })).toEqual(history('staff-001', [['2026-12-24T12:00:00.000Z', 'available'], ['2026-12-30T12:00:00.000Z', 'offline']]));
+    const recent = history('staff-001', [['2026-12-20T12:00:00.000Z', 'available'], ['2026-12-30T12:00:00.000Z', 'offline']]);
+    expect(pruneTransitions(recent, { now, retentionDays: 7 })).toEqual(history('staff-001', [['2026-12-25T06:00:00.000Z', 'available'], ['2026-12-30T12:00:00.000Z', 'offline']]));
   });
 });

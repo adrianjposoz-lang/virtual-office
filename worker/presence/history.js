@@ -60,9 +60,8 @@ function offsetMs(t, timeZone) {
 
 /** The instant a local calendar day starts. @param {string} day YYYY-MM-DD @param {string} [timeZone] */
 export function startOfDay(day, timeZone = TIME_ZONE) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!m) throw new RangeError('day must be YYYY-MM-DD');
-  const wall = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const wall = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN;
+  if (Number.isNaN(wall) || addDays(day, 0) !== day) throw new RangeError('day must be a real YYYY-MM-DD date');
   return wall - offsetMs(wall - offsetMs(wall, timeZone), timeZone);
 }
 
@@ -71,8 +70,8 @@ export function dayOf(at, timeZone = TIME_ZONE) {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at));
 }
 
-/** @param {string} day */
-const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+/** @param {string} day @param {number} n */
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 /** @param {number} t */
 const iso = (t) => new Date(t).toISOString();
 
@@ -84,7 +83,7 @@ const iso = (t) => new Date(t).toISOString();
  */
 export function dailyRollup(transitions, day, { until, timeZone = TIME_ZONE } = {}) {
   const dayStart = startOfDay(day, timeZone);
-  const end = Math.min(startOfDay(nextDay(day), timeZone), until === undefined ? Infinity : Date.parse(until));
+  const end = Math.min(startOfDay(addDays(day, 1), timeZone), until === undefined ? Infinity : Date.parse(until));
   /** @type {Map<string, Array<{ code: PresenceCode, at: number }>>} */
   const byUser = new Map();
   for (const t of transitions) {
@@ -124,13 +123,14 @@ export function dailyRollup(transitions, day, { until, timeZone = TIME_ZONE } = 
 }
 
 /**
- * Drop transitions older than retentionDays. Each user's last code from before the cutoff is kept, re-dated to the
- * cutoff, so the oldest retained day still knows where it started; an offline carry-over is dropped. Running it
- * twice with the same `now` changes nothing.
- * @param {ReadonlyArray<Transition>} transitions @param {{ now: string, retentionDays?: number }} options @returns {Transition[]}
+ * Keep only the last retentionDays local days, today included, so every retained day is whole and nothing is older
+ * than retentionDays. Each user's last code from before the cutoff is kept, re-dated to the cutoff, so the oldest
+ * day knows where it started and an unchanged poll after a restart records nothing. Running it twice changes nothing.
+ * @param {ReadonlyArray<Transition>} transitions @param {{ now: string, retentionDays?: number, timeZone?: string }} options
+ * @returns {Transition[]}
  */
-export function pruneTransitions(transitions, { now, retentionDays = RETENTION_DAYS }) {
-  const cutoff = Date.parse(now) - retentionDays * DAY_MS;
+export function pruneTransitions(transitions, { now, retentionDays = RETENTION_DAYS, timeZone = TIME_ZONE }) {
+  const cutoff = startOfDay(addDays(dayOf(now, timeZone), 1 - retentionDays), timeZone);
   /** @type {Map<string, Transition>} */
   const before = new Map();
   /** @type {Transition[]} */
@@ -140,6 +140,6 @@ export function pruneTransitions(transitions, { now, retentionDays = RETENTION_D
     if (at >= cutoff) kept.push(t);
     else if (!before.has(t.userId) || at >= Date.parse(/** @type {Transition} */ (before.get(t.userId)).changedAt)) before.set(t.userId, t);
   }
-  const carried = [...before.values()].filter((t) => t.code !== 'offline').map((t) => ({ userId: t.userId, code: t.code, changedAt: iso(cutoff) }));
+  const carried = [...before.values()].map((t) => ({ userId: t.userId, code: t.code, changedAt: iso(cutoff) }));
   return [...carried, ...kept];
 }

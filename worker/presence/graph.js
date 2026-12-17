@@ -11,8 +11,9 @@ export const GRAPH_PRESENCE_URL = 'https://graph.microsoft.com/v1.0/communicatio
 export const MAX_IDS_PER_REQUEST = 650;
 /** A cached token is replaced this long before Entra says it expires. */
 export const TOKEN_EXPIRY_BUFFER_MS = 5 * 60_000;
+/** A longer Retry-After ends the poll: the rest of the ids are reported failed rather than sent early. */
+export const MAX_WAIT_MS = 60_000;
 const MAX_ATTEMPTS = 4;
-const MAX_WAIT_MS = 60_000;
 const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -24,7 +25,25 @@ export const clearTokenCache = () => tokenCache.clear();
 /** @param {number} ms */
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-class GraphError extends Error {}
+// Messages carry only a status: Entra and Graph error bodies can echo ids.
+class GraphError extends Error {
+  /** @param {string} message @param {{ retryable?: boolean, throttled?: boolean, retryAfter?: string | null }} [info] */
+  constructor(message, { retryable = false, throttled = false, retryAfter = null } = {}) {
+    super(message);
+    this.retryable = retryable;
+    this.throttled = throttled;
+    this.retryAfter = retryAfter;
+  }
+}
+
+/** @param {string} what @param {Response} res */
+const httpError = (what, res) => new GraphError(`${what} failed (${res.status})`, { retryable: RETRY_STATUSES.has(res.status), throttled: res.status === 429, retryAfter: res.headers.get('retry-after') });
+
+/** @param {Response} res @returns {Promise<Record<string, unknown>>} */
+async function jsonObject(res) {
+  const body = await res.json().catch(() => null);
+  return typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {};
+}
 
 /**
  * An app-only Graph token, cached in memory until TOKEN_EXPIRY_BUFFER_MS before it expires.
@@ -40,56 +59,56 @@ export async function getGraphToken({ tenantId, clientId, clientSecret, fetchImp
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret, scope: 'https://graph.microsoft.com/.default' }).toString(),
   });
-  // Error bodies from the token endpoint can echo the client id, so only the status is kept.
-  if (!res.ok) throw new GraphError(`token request failed (${res.status})`);
-  const body = /** @type {{ access_token?: unknown, expires_in?: unknown }} */ (await res.json().catch(() => ({})));
-  const expiresIn = Number(body.expires_in);
-  if (typeof body.access_token !== 'string' || body.access_token === '' || !Number.isFinite(expiresIn)) throw new GraphError('token response is malformed');
-  tokenCache.set(key, { token: body.access_token, refreshAt: now() + expiresIn * 1000 - TOKEN_EXPIRY_BUFFER_MS });
-  return body.access_token;
+  if (!res.ok) throw httpError('token request', res);
+  const { access_token: token, expires_in: expiresIn } = await jsonObject(res);
+  if (typeof token !== 'string' || token === '' || typeof expiresIn !== 'number' || !(expiresIn > 0)) throw new GraphError('token response is malformed');
+  tokenCache.set(key, { token, refreshAt: now() + expiresIn * 1000 - TOKEN_EXPIRY_BUFFER_MS });
+  return token;
 }
 
-/** Retry-After in ms: whole seconds or an HTTP date, capped at MAX_WAIT_MS. @param {string | null} header @param {number} now @param {number} fallback */
+/** Retry-After in ms (whole seconds or an HTTP date), or the fallback when absent or unreadable. @param {string | null} header @param {number} now @param {number} fallback */
 function retryAfterMs(header, now, fallback) {
-  if (header === null) return fallback;
-  const seconds = Number(header);
-  const ms = header.trim() !== '' && Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - now;
-  return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_WAIT_MS) : fallback;
+  if (header === null || header.trim() === '') return fallback;
+  const ms = /^\d+$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - now;
+  return Number.isFinite(ms) ? Math.max(ms, 0) : fallback;
 }
 
 /**
- * Post one chunk, retrying 429 and 5xx with backoff and a 401 once with a fresh token.
+ * Post one chunk. Transient failures (network, 429, 5xx, from Graph or the token endpoint) are retried with backoff
+ * or Retry-After; a 401 is retried once with a fresh token.
  * @param {string[]} ids @param {Required<Credentials>} creds @param {(ms: number) => Promise<void>} sleep @returns {Promise<unknown[]>}
  */
 async function postChunk(ids, creds, sleep) {
-  let refreshed = false;
+  const { fetchImpl } = creds;
+  let refreshed = false, forceRefresh = false;
   for (let attempt = 1; ; attempt++) {
-    const token = await getGraphToken(creds);
-    let res;
+    let res, failure;
     try {
-      res = await creds.fetchImpl(GRAPH_PRESENCE_URL, {
+      const token = await getGraphToken({ ...creds, forceRefresh });
+      forceRefresh = false;
+      res = await fetchImpl(GRAPH_PRESENCE_URL, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ ids }),
       });
-    } catch {
-      if (attempt >= MAX_ATTEMPTS) throw new GraphError('network error');
-      await sleep(1000 * 2 ** (attempt - 1));
-      continue;
+    } catch (err) {
+      failure = err instanceof GraphError ? err : new GraphError('network error', { retryable: true });
     }
-    if (res.status === 401 && !refreshed) {
-      refreshed = true;
-      await getGraphToken({ ...creds, forceRefresh: true });
+    if (res?.status === 401 && !refreshed) {
+      refreshed = forceRefresh = true;
       attempt--;
       continue;
     }
-    if (res.ok) {
-      const body = /** @type {{ value?: unknown }} */ (await res.json().catch(() => ({})));
-      if (!Array.isArray(body.value)) throw new GraphError('presence response is malformed');
-      return body.value;
+    if (res?.ok) {
+      const { value } = await jsonObject(res);
+      if (!Array.isArray(value)) throw new GraphError('presence response is malformed');
+      return value;
     }
-    if (!RETRY_STATUSES.has(res.status) || attempt >= MAX_ATTEMPTS) throw new GraphError(`presence request failed (${res.status})`);
-    await sleep(retryAfterMs(res.headers.get('retry-after'), creds.now(), 1000 * 2 ** (attempt - 1)));
+    failure ??= httpError('presence request', /** @type {Response} */ (res));
+    if (!failure.retryable || attempt >= MAX_ATTEMPTS) throw failure;
+    const wait = retryAfterMs(failure.retryAfter, creds.now(), 1000 * 2 ** (attempt - 1));
+    if (wait > MAX_WAIT_MS) throw failure;
+    await sleep(wait);
   }
 }
 
@@ -116,8 +135,12 @@ export async function fetchPresencesByUserIds({ tenantId, clientId, clientSecret
     try {
       value = await postChunk(chunk, creds, sleep);
     } catch (err) {
-      result.failedUserIds.push(...chunk);
       result.errors.push(err instanceof GraphError ? err.message : 'unexpected error');
+      if (err instanceof GraphError && err.throttled) {
+        result.failedUserIds.push(...ids.slice(i));
+        break;
+      }
+      result.failedUserIds.push(...chunk);
       continue;
     }
     const sent = new Set(chunk.map((id) => id.toLowerCase()));
