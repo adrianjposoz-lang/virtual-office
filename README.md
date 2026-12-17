@@ -1,6 +1,6 @@
 # Virtual Office
 
-A live 3D office for Adrian's team of Grok Bots. Each bot is a little person at a desk. Working bots sit and type at a glowing monitor. Idle bots rest on the lounge sofas. A bot that needs you waits on the bench with an amber **!**. A bot with an error gets a red **x**. Hover or tap a bot for its status card.
+A live 3D office for Adrian's team of Grok Bots. Each bot is a little person at a desk. Working bots sit and type at a glowing monitor. Idle bots rest on the lounge sofas. A bot in a live meeting or call sits in the Meeting Room. A bot that needs you queues at the Lead Office door with an amber **!**, and the one at the front knocks. Grace always stays at her desk in the Lead Office. Engineering also has eight desks for cloud agent slots (`cloud-1` to `cloud-8`), which show the PR they are working on and stay empty when idle. A bot with an error gets a red **x**. Hover or tap a bot for its status card.
 
 Inspired by Dallas's post and prompt, and the video that explains it:
 
@@ -24,9 +24,9 @@ Inspired by Dallas's post and prompt, and the video that explains it:
 
 ## How the real data gets in (push)
 
-Bots push a status code to a small Cloudflare Worker (`worker/`). See `STATUS-PING.md` for the command, the code list and the rule to give every bot. The page reads `https://virtual-office-status.adrianposoz.workers.dev/status.json` every 60 seconds and falls back to the GitHub `status` branch file below if the Worker can't be reached. The feed also supports hand-offs (`handoffTo`).
+Bots push a status code to a small Cloudflare Worker (`worker/`). See `STATUS-PING.md` for the command, the code list and the rule to give every bot. The page reads `https://virtual-office-status.adrianposoz.workers.dev/status.json` every 12 seconds while the tab is visible (every 60 seconds after repeated errors, never while hidden) and falls back to the GitHub `status` branch file below if the Worker can't be reached. The feed also supports hand-offs (`handoffTo`).
 
-**Nothing free-form reaches the page.** Bots send codes, not text. The Worker only accepts codes from `shared/status.js` for bots listed for that team, and the page checks every entry against the same list and drops anything else. The page never shows text from a feed.
+**Nothing free-form reaches the page.** Bots send codes, not text. The one exception is a cloud slot's optional PR label, which must look exactly like `leadbase #159`. The Worker only accepts codes from `shared/status.js` for bots listed for that team, and the page checks every entry against the same list and drops anything else. The page never shows text from a feed.
 
 ### Fallback: the `status` branch
 

@@ -4,6 +4,7 @@ import { TEAM } from './team.js';
 import { buildOffice } from './office.js';
 import { Bot } from './bot.js';
 import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
+import { pollDelay } from './poll.js';
 import { lineFor, parseFeed, stateOf } from '../shared/status.js';
 
 const params = new URLSearchParams(location.search);
@@ -63,7 +64,7 @@ if (phone()) feedEl.style.display = 'none';
 function setStatus(bot, target, code, tag, silent) {
   const line = lineFor(code); if (!line) return;
   const s = stateOf(code), changed = target.state !== s || target.line !== line;
-  target.state = s; target.line = line;
+  target.state = s; target.line = line; target.code = code;
   if (changed && !silent) log(bot, code, tag);
 }
 
@@ -91,8 +92,9 @@ async function pollFeed() {
   for (const e of j.bots) {
     const b = byId.get(e.bot); seen.add(b);
     setStatus(b, b.live, e.code, null, firstLive);
+    b.live.pr = e.pr; b.live.lastWorkAt = e.lastWorkAt;
     // hand-offs are only drawn for the push feed, and only for new reports
-    const at = e.updatedAt || 0, to = fromWorker && e.handoffTo ? byId.get(e.handoffTo) : null;
+    const at = e.updatedAt || 0, to = fromWorker && e.handoffTo && !b.info.fixedSeat ? byId.get(e.handoffTo) : null;
     if (to && to !== b && at > (seenReport[b.info.id] || 0) && !firstLive && wasDemo === false) handoffs.push([b, to]);
     if (at) seenReport[b.info.id] = at;
   }
@@ -102,7 +104,16 @@ async function pollFeed() {
   else for (const [from, to] of handoffs) if (!from.busy && from.atDesk && !to.simulating) from.startExcursion('handoff', desks[to.info.id].stand, 2.4, true);
   updateNote();
 }
-if (feedUrls.length) { pollFeed(); setInterval(pollFeed, 60000); }
+/** @type {ReturnType<typeof setTimeout> | undefined} */ let pollTimer;
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  const delay = pollDelay(document.hidden, feedFails);
+  if (delay !== null) pollTimer = setTimeout(() => pollFeed().finally(schedulePoll), delay);
+}
+if (feedUrls.length) {
+  pollFeed().finally(schedulePoll);
+  document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(pollTimer) : pollFeed().finally(schedulePoll)));
+}
 
 // ---------- demo / Simulate Work: mostly seated and typing, now and then someone gets up for a short trip
 const WORK = ['reviewing', 'drafting', 'messaging', 'researching', 'testing', 'updating_records', 'scheduling', 'auditing'];
@@ -112,7 +123,7 @@ let nextAmbient = 0;
 function seedDemo() {
   bots.forEach((b, i) => { const idle = IDLE_AT_START.includes(i); setStatus(b, b.sim, idle ? 'idle' : pick(WORK), null, true); b.sim.revertAt = 0; b.snap(); });
 }
-const seated = (b) => b.sim.state === 'working' && !b.busy && b.atDesk;
+const seated = (b) => b.sim.state === 'working' && !b.busy && b.atDesk && !b.info.fixedSeat && !b.info.cloud;
 function ambientTick() {
   if (!(feedMode === 'demo' || sim.on)) return;
   const now = Date.now(), fast = sim.on;
@@ -160,7 +171,7 @@ $('bLock').onclick = () => { controls.enabled = !controls.enabled; $('bLock').te
 // ---------- name tags + hover card
 const tagLayer = $('tags');
 const SHORT = { 'Eng Lead': 'Eng', 'Audit Eng': 'Audit', 'dr eggbot': 'eggbot', 'Sales Audit': 'Sales', 'Marketing': 'Mktg', 'Ad Watch': 'Ads', 'Campaign': 'Camp', 'Listings': 'List', 'PC Help': 'PC', 'Track Rec': 'Track' };
-for (const b of bots) { const d = document.createElement('div'); d.className = 'tag'; d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag; tagLayer.appendChild(d); b.tag = d; }
+for (const b of bots) { const d = document.createElement('div'); d.className = 'tag'; b.tagBase = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag; d.textContent = b.tagBase; tagLayer.appendChild(d); b.tag = d; }
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 const ago = (ms) => { if (!ms) return 'no report yet'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m + ' min ago'; };
 function showCard(b, x, y) {
@@ -168,12 +179,13 @@ function showCard(b, x, y) {
   const mk = (tag, text, style) => { const e = document.createElement(tag); e.textContent = text; if (style) e.style.cssText = style; return e; };
   c.append(mk('b', b.info.name), document.createElement('br'), mk('span', b.info.role, 'opacity:.7'), document.createElement('br'),
     document.createTextNode('Status: '), mk('b', s.state), document.createElement('br'), document.createTextNode(s.line || ''), document.createElement('br'),
+    ...(s.pr ? [document.createTextNode('PR: ' + s.pr), document.createElement('br')] : []),
     mk('span', (b.simulating ? 'Demo data' : 'Last update: ' + ago(feedUpdatedAt)), 'opacity:.6'));
   c.style.display = 'block'; c.style.left = Math.max(4, Math.min(x + 14, innerWidth - 240)) + 'px'; c.style.top = Math.max(4, Math.min(y + 14, innerHeight - 150)) + 'px';
 }
 function pointerAt(ev) {
   ptr.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ptr, camera);
-  const hit = ray.intersectObjects(bots.map((b) => b.group), true).find((h) => h.object.userData.botId);
+  const hit = ray.intersectObjects(bots.filter((b) => b.group.visible).map((b) => b.group), true).find((h) => h.object.userData.botId);
   const hovered = hit ? bots.find((b) => b.info.id === hit.object.userData.botId) : null;
   if (hovered) showCard(hovered, ev.clientX, ev.clientY); else $('card').style.display = 'none';
 }
@@ -185,11 +197,12 @@ const clock = new THREE.Clock(); const v = new THREE.Vector3(); let boardKey = '
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1), now = performance.now();
   for (const u of office.updaters) u(dt, now);
-  const counts = { working: 0, waiting: 0, error: 0, idle: 0 };
+  const counts = { working: 0, waiting: 0, error: 0, idle: 0, meeting: 0 };
   for (const b of bots) {
-    b.update(dt); counts[b.status.state] = (counts[b.status.state] || 0) + 1;
-    office.monitors[b.info.id].emissiveIntensity = b.atDesk && b.status.state === 'working' ? 1.1 : 0;
-    v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1;
+    b.update(dt); if (b.group.visible) counts[b.status.state] = (counts[b.status.state] || 0) + 1;
+    office.monitors[b.info.id].emissiveIntensity = b.typing ? 1.1 : 0;
+    v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1 && b.group.visible;
+    const label = b.status.pr ? b.tagBase + ' \u00b7 ' + b.status.pr : b.tagBase; if (b.tag.textContent !== label) b.tag.textContent = label;
     b.tag.style.display = vis ? 'block' : 'none'; b.tag.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; b.tag.style.top = (-v.y * 0.5 + 0.5) * innerHeight + 'px';
   }
   noteT += dt;

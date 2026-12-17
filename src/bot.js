@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { desks, loungeSeats, benchSeats, route, AISLE_N, AISLE_S } from './layout.js';
+import { desks, loungeSeats, meetingSeats, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S } from './layout.js';
 import { lineFor } from '../shared/status.js';
 
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, metalness: 0, ...o });
 const SPEED = 3.0;
 const MAX_WALKERS = 3;      // never more than this many people walking at once
+const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
 
 function markerTexture(txt, bg) {
   const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
@@ -17,12 +18,12 @@ const TEX = {};
 export class Bot {
   constructor(info, scene, index) {
     this.info = info; this.index = index;
-    this.live = { state: 'idle', line: lineFor('no_report') };
-    this.sim = { state: 'idle', line: lineFor('idle'), revertAt: 0 };
+    this.live = { state: 'idle', line: lineFor('no_report'), code: 'no_report', pr: null, lastWorkAt: null };
+    this.sim = { state: 'idle', line: lineFor('idle'), code: 'idle', revertAt: 0 };
     this.simulating = false;
-    /** @type {HTMLDivElement | null} */ this.tag = null;
+    /** @type {HTMLDivElement | null} */ this.tag = null; this.tagBase = info.tag;
     this.path = []; this.loc = null; this.dest = null; this.exc = null; this.moving = false; this.sitting = false; this.v = 0;
-    this.benchSeat = null; this.state = undefined;
+    this.meetingSeat = null; this.waitSince = 0; this.state = undefined;
     this.build(scene);
     this.place(loungeSeats[index]);
     this.applyPose();
@@ -106,16 +107,28 @@ export class Bot {
   get z() { return this.group.position.z; }
 
   place(P) { this.group.position.set(P.x, 0, P.z); this.group.rotation.y = P.face; this.loc = P; this.dest = P; this.path = []; this.sitting = !!P.sit; this.arrivedFace = undefined; }
-  snap() { this.exc = null; this.envelope.visible = false; this.benchSeat = null; this.state = this.status.state; this.place(this.desiredLocation()); }
+  snap() {
+    this.exc = null; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = performance.now();
+    const want = this.desiredLocation(); this.group.visible = want !== null; this.place(want ?? desks[this.info.id].seat);
+  }
 
+  get spot() { return placeFor(this.info, this.status, Date.now()); }
+
+  /** @returns {any} null = not in the office (an idle cloud slot) */
   desiredLocation() {
     if (this.exc) return this.exc.loc;
-    const s = this.status.state, d = desks[this.info.id];
-    if (s === 'working' || s === 'error') return d.seat;
-    if (s === 'waiting') { if (!this.benchSeat) this.benchSeat = Bot.claimBench(); return this.benchSeat; }
-    return loungeSeats[this.index];
+    switch (this.spot) {
+      case 'desk': return desks[this.info.id].seat;
+      case 'door': return doorQueue[Math.min(Bot.queueRank(this), doorQueue.length - 1)];
+      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat'));
+      case 'hidden': return null;
+      default: return loungeSeats[this.index];
+    }
   }
-  static claimBench() { const used = new Set(Bot.all.map((b) => b.benchSeat).filter(Boolean)); return benchSeats.find((s) => !used.has(s)) || benchSeats[0]; }
+  /** @param {any[]} seats @param {'meetingSeat'} key */
+  static claim(seats, key) { const used = new Set(Bot.all.map((b) => b[key]).filter(Boolean)); return seats.find((s) => !used.has(s)) || seats[0]; }
+  /** Place in the knock queue: first come, first at the door. */
+  static queueRank(bot) { return Bot.all.filter((b) => b.spot === 'door').sort((a, b) => a.waitSince - b.waitSince || a.index - b.index).indexOf(bot); }
   static walkers() { return Bot.all.filter((b) => b.path.length > 0).length; }
 
   // A short trip away from the desk: coffee, handoff, research screens, a lounge break ...
@@ -132,8 +145,10 @@ export class Bot {
   update(dt) {
     const st = this.status;
     if (this.exc && this.exc.arrived) { this.exc.t -= dt; if (this.exc.t <= 0) { this.exc = null; this.envelope.visible = false; } }
-    if (this.state !== st.state) { this.state = st.state; if (st.state !== 'waiting') this.benchSeat = null; }
+    if (this.state !== st.state) { this.state = st.state; this.waitSince = performance.now(); if (st.state !== 'meeting') this.meetingSeat = null; }
     const want = this.desiredLocation();
+    if (want === null) { if (this.group.visible) { this.group.visible = false; this.place(desks[this.info.id].seat); } return; }
+    if (!this.group.visible) { this.group.visible = true; this.place(desks[this.info.id].seat); }
     if (this.dest !== want && (this.path.length || Bot.walkers() < MAX_WALKERS)) { if (this.path.length === 0 || this.dest !== want) this.goTo(want); }
     if (this.exc && this.excEnvelope) this.envelope.visible = this.exc.arrived || this.path.length > 0;
 
@@ -163,14 +178,16 @@ export class Bot {
   }
 
   get atDesk() { const a = this.loc?.area; return this.sitting && !this.moving && (a === 'row1' || a === 'row2' || a === 'lead'); }
+  get typing() { return this.atDesk && (this.status.state === 'working' || lingering(this.status, Date.now())); }
+  get knocking() { return !!this.loc?.knock && this.loc === this.dest && !this.moving && !this.exc && this.status.state === 'waiting' && !REDUCED_MOTION.matches; }
 
   applyPose() {
     const t = performance.now() / 1000;
     const sw = this.moving ? Math.sin(t * 8 * Math.min(1, this.v / SPEED + 0.2)) * 0.65 : 0;
     const seated = this.sitting && !this.moving;
     this.legL.rotation.x = seated ? -Math.PI / 2 : sw; this.legR.rotation.x = seated ? -Math.PI / 2 : -sw;
-    const typing = this.atDesk && this.status.state === 'working';
-    if (typing) { this.armL.rotation.x = -1.15 + Math.sin(t * 13 + this.index) * 0.09; this.armR.rotation.x = -1.15 + Math.sin(t * 13 + 2 + this.index) * 0.09; }
+    if (this.typing) { this.armL.rotation.x = -1.15 + Math.sin(t * 13 + this.index) * 0.09; this.armR.rotation.x = -1.15 + Math.sin(t * 13 + 2 + this.index) * 0.09; }
+    else if (this.knocking) { const p = t % 1.6; this.armL.rotation.x = 0; this.armR.rotation.x = -2.0 + (p < 0.75 ? Math.abs(Math.sin(p * 4 * Math.PI)) * 0.35 : 0); }
     else if (seated) { this.armL.rotation.x = -0.5; this.armR.rotation.x = -0.5; }
     else { this.armL.rotation.x = -sw; this.armR.rotation.x = sw; }
     if (this.envelope.visible) { this.armL.rotation.x = -1.0; this.armR.rotation.x = -1.0; }
