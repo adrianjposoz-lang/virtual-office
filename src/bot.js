@@ -108,7 +108,7 @@ export class Bot {
 
   place(P) { this.group.position.set(P.x, 0, P.z); this.group.rotation.y = P.face; this.loc = P; this.dest = P; this.path = []; this.sitting = !!P.sit; this.arrivedFace = undefined; }
   snap() {
-    this.exc = null; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = performance.now();
+    this.exc = null; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = 0;
     const want = this.desiredLocation(); this.group.visible = want !== null; this.place(want ?? desks[this.info.id].seat);
   }
 

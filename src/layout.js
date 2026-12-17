@@ -49,18 +49,18 @@ const slots = [];
 for (const s of SOFAS) for (let j = 0; j < 3; j++) slots.push({ x: s.cx + (j - 1) * 1.35, z: s.z, face: FACE.south, sit: true, drop: 0.42, aisle: AISLE_S, gapZ: s.z - 1.5, area: 'lounge' });
 export const loungeSeats = TEAM.map((_, i) => slots[(i * 5) % slots.length]);
 
-// Meeting room (north-east): a long table with four chairs on each side; the north side is reached around the east end, behind the chairs
+// Meeting room (north-east): a long table with four chairs on each side, far enough out for seated legs; the north side is reached around the east end, behind the chairs
 export const MEETING = { x: 19.5, z: -11, w: 10, d: 8, table: { w: 8, d: 1.6 } };
 /** @type {any[]} */
 export const meetingSeats = [];
 for (const x of [16.5, 18.5, 20.5, 22.5]) {
-  meetingSeats.push({ x, z: -12.3, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [[24.3, -13.3], [x, -13.3]] });
-  meetingSeats.push({ x, z: -9.7, face: FACE.north, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: null });
+  meetingSeats.push({ x, z: -12.9, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [[24.3, -13.9], [x, -13.9]] });
+  meetingSeats.push({ x, z: -9.1, face: FACE.north, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: null });
 }
 
 // Knock queue at the lead's door: the first bot knocks on the glass beside the doorway (clear of the way in),
 // the rest wait south of the walkway in two staggered rows so nobody walks through anybody. Overflow waits at its desk.
-export const doorQueue = [[-19.6, -6.6], [-22.5, -5.1], [-24, -5.1], [-25.5, -5.1], [-27, -5.1], [-23.25, -3.6], [-24.75, -3.6], [-26.25, -3.6]]
+export const doorQueue = [[-19.3, -6.45], [-22.5, -5.1], [-24, -5.1], [-25.5, -5.1], [-27, -5.1], [-23.25, -3.6], [-24.75, -3.6], [-26.25, -3.6]]
   .map(([x, z], i) => ({ x, z, face: FACE.north, sit: false, aisle: AISLE_N, area: 'door', knock: i === 0 }));
 
 // Coffee machine spots (break room) and research-screen spots
