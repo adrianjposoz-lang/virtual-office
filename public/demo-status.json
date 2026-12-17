@@ -1,0 +1,39 @@
+{
+  "usage": {
+    "percentLeft": 62,
+    "resetsAt": "2026-12-20T05:31:34.547Z"
+  },
+  "bots": [
+    {
+      "id": "grace",
+      "state": "working",
+      "line": "Reviewing today's priorities"
+    },
+    {
+      "id": "nora",
+      "state": "waiting",
+      "line": "Needs your OK before changing mailboxes"
+    },
+    {
+      "id": "eng",
+      "state": "working",
+      "line": "Building the pull request"
+    },
+    {
+      "id": "qa",
+      "state": "error",
+      "line": "Connector lost its login"
+    },
+    {
+      "id": "uw",
+      "state": "working",
+      "line": "Checking loan file conditions"
+    },
+    {
+      "id": "terms",
+      "state": "idle",
+      "line": "Done: term sheet drafted",
+      "handoffTo": "grace"
+    }
+  ]
+}
