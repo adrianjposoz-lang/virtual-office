@@ -1,137 +1,115 @@
 {
-  "updatedAt": "2026-12-17T16:12:07.072Z",
+  "updatedAt": "2026-12-17T16:33:54.965Z",
   "bots": [
     {
-      "id": "13cc608f-5a27-4c98-83d4-96e965ad4472",
-      "name": "Grace",
-      "state": "working",
-      "line": "Updating the virtual office"
+      "bot": "grace",
+      "code": "working",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "0983c76c-41d7-4a9c-9de7-ecf042680b80",
-      "name": "Engineering Lead",
-      "state": "working",
-      "line": "Working on engineering tasks"
+      "bot": "eng-lead",
+      "code": "building",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "e91a1bfc-2d7a-41e2-89aa-df07f9068184",
-      "name": "Nightly Audit Engineer",
-      "state": "waiting",
-      "line": "Waiting on Adrian's decision"
+      "bot": "audit-eng",
+      "code": "waiting_approval",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "af57ffd5-f734-4847-91c9-21684011849f",
-      "name": "tinkabot",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "tinkabot",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "0f3097ae-8de7-4088-a5cf-5726fa13a6f9",
-      "name": "dr eggbot",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "dr-eggbot",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "417045a6-a8c9-41dc-9930-60b3b0463711",
-      "name": "GHL Sales Audit Manager",
-      "state": "waiting",
-      "line": "Waiting on Adrian's answer"
+      "bot": "sales-audit",
+      "code": "waiting_answer",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "27fa1da5-cf43-4118-8c97-c841d3b45733",
-      "name": "Sora",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "sora",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "74f47a26-1ec2-44f6-a097-654429bb211d",
-      "name": "Donald",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "donald",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "fbfca45a-22b5-4c1f-9ed2-a40212d232bb",
-      "name": "Goofy",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "goofy",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "fecf930b-d853-4d58-893f-a9c1f4f92668",
-      "name": "Mickey",
-      "state": "waiting",
-      "line": "Waiting on Adrian's answer"
+      "bot": "mickey",
+      "code": "waiting_answer",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "ba3d4cb2-ac17-43ec-8c6b-4d8787d50b17",
-      "name": "batch dialer manager",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "dialer",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "2401095f-1e9a-4096-a2c8-560207756fd8",
-      "name": "RSC Marketing",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "marketing",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "32d4e964-a972-4b5f-b04d-a589108c2d45",
-      "name": "Ad Watch",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "ad-watch",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "5f803104-01f5-4139-8f5f-fb9632385cfc",
-      "name": "Campaign Manager",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "campaign",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "7a97e28d-af76-46ba-b38e-df926b460c5a",
-      "name": "Content & Creative",
-      "state": "waiting",
-      "line": "Waiting on Adrian's review"
+      "bot": "content",
+      "code": "waiting_review",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "7e1937a2-ef76-4fb0-bb42-d2ce207d721e",
-      "name": "Listings & Reviews",
-      "state": "waiting",
-      "line": "Waiting on Adrian's answer"
+      "bot": "listings",
+      "code": "waiting_answer",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "8474973f-3a3a-4808-b4e3-1a38b40d8ec8",
-      "name": "Claire",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "claire",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "c51a92ad-9878-40b2-b2b3-35594e2bcd00",
-      "name": "Nora",
-      "state": "waiting",
-      "line": "Waiting on Adrian's OK"
+      "bot": "nora",
+      "code": "waiting_approval",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "b17bc864-aa68-42c0-b9f4-87ad7a5ee69f",
-      "name": "Cloud PC Help",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "pc-help",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "473ed11b-a94c-4f49-9794-5130cbed04cb",
-      "name": "Ai-drian",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "ai-drian",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "db4282f8-9fea-4269-be8f-5169bdb48f35",
-      "name": "Track Record Review",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "track-record",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     },
     {
-      "id": "8bf8767c-b713-4aad-8bc5-7136b808538c",
-      "name": "Photo Collage",
-      "state": "idle",
-      "line": "Idle"
+      "bot": "photo",
+      "code": "idle",
+      "updatedAt": "2026-12-17T16:33:54.965Z"
     }
   ]
 }
