@@ -27,6 +27,7 @@ describe('loadFeed', () => {
     ['an empty list', { bots: [] }],
     ['a reply with no report fields', { updatedAt: '2026-12-17T16:39:00.000Z', lastReportAt: null, team: 'adrian', bots: [] }],
     ['entries without a code', { bots: [{ bot: 'grace' }, { bot: 'nora', updatedAt: '2026-12-17T16:39:00.000Z' }] }],
+    ['only no_report entries', { bots: [{ bot: 'grace', code: 'no_report' }, { bot: 'nora', code: 'no_report' }] }],
   ])('falls back to the status branch when the Worker sends %s', async (_name, reply) => {
     const loaded = await loadFeed([WORKER, GITHUB], BOTS, NOW, fetcher({ [WORKER]: reply, [GITHUB]: GOOD }));
     expect(loaded?.url).toBe(GITHUB);
