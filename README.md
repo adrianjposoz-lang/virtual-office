@@ -18,13 +18,15 @@ Inspired by Dallas's post and prompt, and the video that explains it:
 
 ## Three modes (always labelled on screen)
 
-- **LIVE**: the status file is reachable. The office shows only the **state** and the **short line** each bot reported. The top-left label says "LIVE · updated <time> CT".
-- **DEMO VIEW · not connected**: no status file yet. Bots sit at their desks and now and then one gets up for coffee or a hand-off. This is fake and says so.
+- **LIVE**: the status feed is reachable. The office shows only each bot's **status code**, as the fixed wording for that code. The top-left label says "LIVE · updated <time> CT".
+- **DEMO VIEW · not connected**: no status feed yet. Bots sit at their desks and now and then one gets up for coffee or a hand-off. This is fake and says so.
 - **SIMULATION**: the Simulate Work button. Browser only. Never touches real data.
 
 ## How the real data gets in (push)
 
-Bots push their status to a small Cloudflare Worker (`worker/`). See `STATUS-PING.md` for the one-line command and the rule to give every bot. The page reads `https://virtual-office-status.adrianposoz.workers.dev/status.json` every 60 seconds and falls back to the GitHub `status` branch file below if the Worker can't be reached. The feed also supports hand-offs (`handoffTo`).
+Bots push a status code to a small Cloudflare Worker (`worker/`). See `STATUS-PING.md` for the command, the code list and the rule to give every bot. The page reads `https://virtual-office-status.adrianposoz.workers.dev/status.json` every 60 seconds and falls back to the GitHub `status` branch file below if the Worker can't be reached. The feed also supports hand-offs (`handoffTo`).
+
+**Nothing free-form reaches the page.** Bots send codes, not text. The Worker only accepts codes from `shared/status.js` for bots listed for that team, and the page checks every entry against the same list and drops anything else. The page never shows text from a feed.
 
 ### Fallback: the `status` branch
 
@@ -32,35 +34,35 @@ A scheduled job writes `status.json` to a separate branch called `status` (so up
 
 `https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json`
 
-and checks again every 60 seconds. Format:
+Format (the same as the Worker's feed):
 
 ```json
 {
   "updatedAt": "2026-12-17T14:30:00Z",
   "bots": [
-    { "id": "13cc608f-5a27-4c98-83d4-96e965ad4472", "state": "working", "line": "Routing today's priorities" }
+    { "bot": "grace", "code": "reviewing", "updatedAt": "2026-12-17T14:30:00Z" }
   ]
 }
 ```
 
-- `id` is the bot's Grok Bot agent id (see `src/team.js`). `state` is `working`, `idle`, `waiting`, `error` or `done` (done shows as idle).
-- Only `state` and `line` (90 characters max) are shown. Everything else in the file is ignored.
-- Keep lines short and generic. No private details. The branch is public.
-- A bot stays in its state until the next report. If the file is more than 60 minutes old, the label changes to "Last update: <time> CT". Between 10 PM and 7 AM CT it also says "After hours".
-- If the file can't be loaded, the page shows the DEMO VIEW.
-- To test with another file: `?feed=./demo-status.json`. To force the demo view: `?demo=1`.
+- Write it only with `node scripts/write-status.mjs --out status.json grace=reviewing ...`, which refuses anything but listed bots and codes. `node scripts/check-status.mjs status.json` checks a file; the "Status feed check" workflow runs it on the branch every hour.
+- The branch is public and keeps its history, so anything written there stays visible.
+- If the feed is more than 60 minutes old, the label changes to "Last update: <time> CT". Between 10 PM and 7 AM CT it also says "After hours".
+- If no feed can be loaded, the page shows the DEMO VIEW. To force the demo view: `?demo=1`.
 
 ## Run it on your computer
 
 ```bash
-npm install
-npm run dev
+npm ci
+npm run dev          # the page
+npm run check        # lint, typecheck and tests (the same checks CI runs)
+npm run worker:dev   # the Worker locally; put KEYS={"adrian":"<64 random hex characters>"} in worker/.dev.vars
 ```
 
 ## Make it your team
 
-Edit `src/team.js`: names, roles, departments, ids and looks (hair, skin, outfit). Desks and sofas follow automatically. Other options: `?night=1`, `?simulate=1`.
+Edit `src/team.js`: names, roles, departments, slugs (`id`) and looks (hair, skin, outfit). Desks and sofas follow automatically. A bot can only report once its slug is listed for its team in `shared/teams.js`. Other options: `?night=1`, `?simulate=1`.
 
 ## Built with
 
-Vite and Three.js (MIT). License: MIT. Pushing to `main` deploys to GitHub Pages through `.github/workflows/pages.yml`.
+Vite and Three.js (MIT). License: MIT. Pushing to `main` runs lint, typecheck and tests, and deploys to GitHub Pages only if they pass (`.github/workflows/pages.yml`). The production build adds a Content-Security-Policy that only lets the page talk to the two feeds.
