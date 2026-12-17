@@ -1,8 +1,8 @@
 // The only status wording the office can ever show. Bots send a code; nobody sends text.
-// from: 'bot' = bots may send it, 'system' = the Worker or page sets it, 'demo' = Simulate Work only.
+// from: 'bot' = bots may send it, 'system' = the Worker may serve it, 'page' = the page sets it itself, 'demo' = Simulate Work only.
 
 /** @typedef {'working' | 'waiting' | 'error' | 'idle'} State */
-/** @typedef {{ state: State, text: string, from: 'bot' | 'system' | 'demo' }} CodeInfo */
+/** @typedef {{ state: State, text: string, from: 'bot' | 'system' | 'page' | 'demo' }} CodeInfo */
 
 /** @type {Readonly<Record<string, CodeInfo>>} */
 export const CODES = Object.freeze({
@@ -26,7 +26,7 @@ export const CODES = Object.freeze({
   idle:             { state: 'idle', text: 'Idle', from: 'bot' },
   done:             { state: 'idle', text: 'Finished a task', from: 'bot' },
   quiet:            { state: 'idle', text: 'Quiet for a while', from: 'system' },
-  no_report:        { state: 'idle', text: 'No report yet', from: 'system' },
+  no_report:        { state: 'idle', text: 'No report yet', from: 'page' },
   demo_coffee:      { state: 'working', text: 'Grabbing a coffee', from: 'demo' },
   demo_break:       { state: 'idle', text: 'Taking a short break', from: 'demo' },
   demo_research:    { state: 'working', text: 'Checking the research screens', from: 'demo' },

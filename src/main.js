@@ -81,9 +81,13 @@ async function fetchFeed(base) {
 }
 async function pollFeed() {
   const loaded = await loadFeed(feedUrls, ROSTER, Date.now(), fetchFeed);
-  if (!loaded) { feedFails++; return; }
-  const j = loaded.feed, fromWorker = loaded.url === WORKER_FEED;
+  if (!loaded.feed && !loaded.reached) { feedFails++; return; }
   feedFails = 0;
+  if (!loaded.feed) {   // the feeds answered but nobody has reported: back to the demo view
+    if (feedMode === 'live') { feedMode = 'demo'; firstLive = true; applyMode(); for (const b of bots) b.snap(); updateNote(); }
+    return;
+  }
+  const j = loaded.feed, fromWorker = loaded.url === WORKER_FEED;
   const wasDemo = feedMode === 'demo';
   feedMode = 'live';
   heartbeatAt = j.updatedAt || heartbeatAt || Date.now();
@@ -97,7 +101,7 @@ async function pollFeed() {
     if (to && to !== b && at > (seenReport[b.info.id] || 0) && !firstLive && wasDemo === false) handoffs.push([b, to]);
     if (at) seenReport[b.info.id] = at;
   }
-  for (const b of bots) if (!seen.has(b) && firstLive) setStatus(b, b.live, 'no_report', null, true);
+  for (const b of bots) if (!seen.has(b)) setStatus(b, b.live, 'no_report', null, true);   // only the current feed counts
   applyMode();
   if (firstLive || wasDemo) { for (const b of bots) b.snap(); firstLive = false; }
   else for (const [from, to] of handoffs) if (!from.busy && from.atDesk && !to.simulating) from.startExcursion('handoff', desks[to.info.id].stand, 2.4, true);

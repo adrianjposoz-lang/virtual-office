@@ -27,13 +27,18 @@ describe('loadFeed', () => {
     ['an empty list', { bots: [] }],
     ['a reply with no report fields', { updatedAt: '2026-12-17T16:39:00.000Z', lastReportAt: null, team: 'adrian', bots: [] }],
     ['entries without a code', { bots: [{ bot: 'grace' }, { bot: 'nora', updatedAt: '2026-12-17T16:39:00.000Z' }] }],
+    ['only no_report entries', { bots: [{ bot: 'grace', code: 'no_report' }, { bot: 'nora', code: 'no_report' }] }],
   ])('falls back to the status branch when the Worker sends %s', async (_name, reply) => {
     const loaded = await loadFeed([WORKER, GITHUB], BOTS, NOW, fetcher({ [WORKER]: reply, [GITHUB]: GOOD }));
     expect(loaded?.url).toBe(GITHUB);
-    expect(loaded?.feed.bots.map((e) => e.bot)).toEqual(['grace']);
+    expect(loaded.feed?.bots.map((e) => e.bot)).toEqual(['grace']);
   });
 
-  it('returns nothing, so the page keeps its demo view, when every source is empty', async () => {
-    expect(await loadFeed([WORKER, GITHUB], BOTS, NOW, fetcher({ [WORKER]: { bots: [] }, [GITHUB]: { updatedAt: '2026-12-17T16:39:00.000Z', bots: [] } }))).toBeNull();
+  it('returns no feed but reached, so the page shows its demo view, when every source answers empty', async () => {
+    expect(await loadFeed([WORKER, GITHUB], BOTS, NOW, fetcher({ [WORKER]: { bots: [] }, [GITHUB]: { updatedAt: '2026-12-17T16:39:00.000Z', bots: [] } }))).toEqual({ url: null, feed: null, reached: true });
+  });
+
+  it('returns not reached, so the page warns the feed is unreachable, when every source fails', async () => {
+    expect(await loadFeed([WORKER, GITHUB], BOTS, NOW, fetcher({ [WORKER]: new Error('503'), [GITHUB]: new Error('offline') }))).toEqual({ url: null, feed: null, reached: false });
   });
 });
