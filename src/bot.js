@@ -17,7 +17,7 @@ const markerTexture = (txt, bg) => spriteTexture((x) => {
 });
 // a speech bubble with three dots: chatting is shown, never said
 const bubbleTexture = () => spriteTexture((x) => {
-  x.fillStyle = '#fffaf2'; x.beginPath(); x.roundRect(8, 22, 112, 70, 30); x.fill(); x.beginPath(); x.moveTo(40, 88); x.lineTo(34, 112); x.lineTo(60, 90); x.fill();
+  x.fillStyle = '#fffaf2'; x.beginPath(); x.arc(43, 57, 35, Math.PI / 2, Math.PI * 1.5); x.arc(85, 57, 35, -Math.PI / 2, Math.PI / 2); x.fill();   // a pill; canvas roundRect is missing in older browsers x.beginPath(); x.moveTo(40, 88); x.lineTo(34, 112); x.lineTo(60, 90); x.fill();
   x.fillStyle = '#6b5a4a'; for (const cx of [38, 64, 90]) { x.beginPath(); x.arc(cx, 57, 9, 0, 7); x.fill(); }
 });
 // Textures need a DOM canvas, so they are made the first time a sprite shows.
