@@ -95,6 +95,16 @@ describe('parseFeed (what the page will render)', () => {
     for (const s of ['Smith', 'RSC', '1042', '＄', '＠', '<script', '1980', 'Main St']) expect(out).not.toContain(s);
   });
 
+  it('treats a feed whose entries are all unrecognised as no feed, so the page falls back', () => {
+    const old = { updatedAt: '2026-12-17T15:35:00Z', bots: [{ id: '13cc608f-5a27-4c98-83d4-96e965ad4472', name: 'Grace', state: 'idle', line: 'Idle' }] };
+    expect(parseFeed(old, BOTS)).toBeNull();
+    expect(parseFeed({ updatedAt: '2026-12-17T15:35:00Z', bots: [] }, BOTS)?.bots).toEqual([]);
+  });
+
+  it('keeps one entry per bot', () => {
+    expect(parseFeed({ bots: [{ bot: 'grace', code: 'reviewing' }, { bot: 'grace', code: 'done' }] }, BOTS)?.bots.map((e) => e.code)).toEqual(['reviewing']);
+  });
+
   it('rejects feeds without a bots list', () => {
     for (const f of [null, [], 'x', { bots: 'grace' }]) expect(parseFeed(f, BOTS)).toBeNull();
   });
@@ -114,6 +124,20 @@ describe('checkFeedFile (status-branch CI check)', () => {
     const problems = checkFeedFile(old, BOTS);
     expect(problems.length).toBeGreaterThan(0);
     expect(problems.join('\n')).not.toMatch(/Smith|RSC|13cc608f|Grace/);
+  });
+
+  it('rejects free text hidden in timestamps or a team field', () => {
+    const entry = { bot: 'grace', code: 'reviewing' };
+    for (const t of ['Acme Capital LLC 2020', 'Borrower Smith (555-123-4567) 12', 'DOB 01/02/1980', '2026-12-17T15:00:00Z Smith']) {
+      expect(checkFeedFile({ updatedAt: t, bots: [entry] }, BOTS).length, t).toBeGreaterThan(0);
+      expect(checkFeedFile({ updatedAt: '2026-12-17T15:00:00Z', lastReportAt: t, bots: [entry] }, BOTS).length, t).toBeGreaterThan(0);
+      expect(checkFeedFile({ updatedAt: '2026-12-17T15:00:00Z', bots: [{ ...entry, updatedAt: t }] }, BOTS).length, t).toBeGreaterThan(0);
+    }
+    for (const s of FUZZ) expect(checkFeedFile({ updatedAt: '2026-12-17T15:00:00Z', team: s, bots: [entry] }, BOTS).length).toBeGreaterThan(0);
+  });
+
+  it('rejects a bot listed twice', () => {
+    expect(checkFeedFile({ updatedAt: '2026-12-17T15:00:00Z', bots: [{ bot: 'grace', code: 'reviewing' }, { bot: 'grace', code: 'done' }] }, BOTS)).toEqual(['bots[1].bot appears more than once']);
   });
 
   it('rejects every fuzz string as a code, bot or extra field', () => {

@@ -37,14 +37,14 @@ export const TTL_MS = Object.freeze({ working: 10 * 60_000, waiting: 4 * 3_600_0
 
 const REPORT_KEYS = new Set(['bot', 'code', 'handoffTo']);
 const FEED_ENTRY_KEYS = new Set(['bot', 'code', 'handoffTo', 'updatedAt']);
-const FEED_KEYS = new Set(['updatedAt', 'lastReportAt', 'team', 'bots']);
+const FEED_KEYS = new Set(['updatedAt', 'lastReportAt', 'bots']);
 
 /** @param {unknown} code @param {ReadonlyArray<CodeInfo['from']>} from */
 const isCode = (code, from) => typeof code === 'string' && Object.hasOwn(CODES, code) && from.includes(CODES[code].from);
 /** @param {unknown} v @returns {v is Record<string, unknown>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** @param {unknown} v */
-const isTime = (v) => typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
+const isTime = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(v) && !Number.isNaN(Date.parse(v));
 
 /** Wording for a code, or null when the page must not show anything. @param {unknown} code @returns {string | null} */
 export function lineFor(code) {
@@ -78,18 +78,21 @@ export function effectiveCode(code, updatedAt, now) {
 
 /**
  * The page's gate: keep only entries for known bots with a known code, and only the fields the page uses.
+ * A feed whose entries are all unrecognised (an old or foreign format) counts as no feed, so the page falls back.
  * @param {unknown} feed @param {ReadonlyArray<string>} bots
  * @returns {{ updatedAt: number | null, lastReportAt: number | null, bots: Array<{ bot: string, code: string, handoffTo: string | null, updatedAt: number | null }> } | null}
  */
 export function parseFeed(feed, bots) {
   if (!isObject(feed) || !Array.isArray(feed.bots)) return null;
   const time = (/** @type {unknown} */ v) => (isTime(v) ? Date.parse(/** @type {string} */ (v)) : null);
-  const out = [];
+  const out = [], seen = new Set();
   for (const e of feed.bots.slice(0, 200)) {
-    if (!isObject(e) || typeof e.bot !== 'string' || !bots.includes(e.bot) || !isCode(e.code, ['bot', 'system'])) continue;
+    if (!isObject(e) || typeof e.bot !== 'string' || !bots.includes(e.bot) || seen.has(e.bot) || !isCode(e.code, ['bot', 'system'])) continue;
+    seen.add(e.bot);
     const to = typeof e.handoffTo === 'string' && bots.includes(e.handoffTo) && e.handoffTo !== e.bot ? e.handoffTo : null;
     out.push({ bot: e.bot, code: /** @type {string} */ (e.code), handoffTo: to, updatedAt: time(e.updatedAt) });
   }
+  if (feed.bots.length > 0 && out.length === 0) return null;
   return { updatedAt: time(feed.updatedAt), lastReportAt: time(feed.lastReportAt), bots: out };
 }
 
@@ -103,10 +106,12 @@ export function checkFeedFile(feed, bots) {
   const problems = Object.keys(feed).some((k) => !FEED_KEYS.has(k)) ? ['file has unexpected top-level fields'] : [];
   if (!isTime(feed.updatedAt)) problems.push('updatedAt must be a date');
   if (feed.lastReportAt != null && !isTime(feed.lastReportAt)) problems.push('lastReportAt must be a date');
-  if (feed.team != null && typeof feed.team !== 'string') problems.push('team must be text');
   if (!Array.isArray(feed.bots)) return [...problems, 'bots must be a list'];
+  const seen = new Set();
   feed.bots.forEach((e, i) => {
     if (!isObject(e)) return problems.push(`bots[${i}] must be an object`);
+    if (seen.has(e.bot)) problems.push(`bots[${i}].bot appears more than once`);
+    seen.add(e.bot);
     if (Object.keys(e).some((k) => !FEED_ENTRY_KEYS.has(k))) problems.push(`bots[${i}] has unexpected fields`);
     if (typeof e.bot !== 'string' || !bots.includes(e.bot)) problems.push(`bots[${i}].bot is not a known bot`);
     if (!isCode(e.code, ['bot', 'system'])) problems.push(`bots[${i}].code is not on the list`);
