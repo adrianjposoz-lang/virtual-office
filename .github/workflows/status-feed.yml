@@ -1,0 +1,20 @@
+name: Status feed check
+# The status branch is public. This fails when its status.json is anything but known bots with listed codes.
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  status-json:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: git fetch --depth=1 origin status && git show FETCH_HEAD:status.json > "$RUNNER_TEMP/status.json"
+      - run: node scripts/check-status.mjs "$RUNNER_TEMP/status.json"
