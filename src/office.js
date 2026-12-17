@@ -67,7 +67,7 @@ export function buildOffice(scene) {
     const z = ZONES[key]; if (!z) continue;
     box(scene, z.w + 0.3, 0.03, z.d + 0.3, new THREE.Color(d.color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;
     box(scene, z.w, 0.04, z.d, d.color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
-    if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, undefined, { y: 3.0, color: d.color });
+    if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, undefined, { y: 3.0, color: '#' + new THREE.Color(d.color).multiplyScalar(0.62).getHexString() });
     else floorLabel(scene, d.name, z.x, z.labelZ, Math.min(z.w - 1.4, 7.5), 120);
   }
 
