@@ -1,16 +1,19 @@
 // Edit this file to match YOUR team.
 // "id" is the bot's public slug: bots send it in their status ping, and the Worker only accepts slugs listed here.
 // dept: 'lead' | 'eng' | 'sales' | 'marketing' | 'ops'. look: how the little person is drawn.
+// fixedSeat: always sits at its own desk, whatever its status. cloud: a generic cloud-agent slot that may send a PR label
+// and shows as an empty desk when idle. A department with cols wraps into a second row of desks in front of the first.
 export const DEPARTMENTS = {
   lead:      { name: 'LEAD OFFICE',  color: '#a8788a' },
-  eng:       { name: 'ENGINEERING',  color: '#8a7fb0', row: 1, cx: -10 },
-  marketing: { name: 'MARKETING',    color: '#b0805f', row: 1, cx: 5 },
+  eng:       { name: 'ENGINEERING',  color: '#8a7fb0', row: 1, cx: -8.4, cols: 7 },
+  marketing: { name: 'MARKETING',    color: '#b0805f', row: 1, cx: 7.4 },
   sales:     { name: 'SALES',  color: '#6f9a80', row: 2, cx: -14 },
   ops:       { name: 'OPS / ADMIN',  color: '#6b86a8', row: 2, cx: 3 },
 };
 
+/** @type {Array<{ id: string, name: string, tag: string, role: string, dept: string, fixedSeat?: boolean, cloud?: boolean, look: Record<string, any> }>} */
 export const TEAM = [
-  { id: 'grace', name: "Grace", tag: "Grace", role: "Primary assistant, routes work", dept: 'lead', look: { g: 'f', skin: '#f1d3b5', hair: '#6b4226', hs: 'bob', outfit: '#eaa7b6', os: 'blouse-skirt', skirt: '#c97d8f', acc: ['pearls'] } },
+  { id: 'grace', name: "Grace", tag: "Grace", role: "Primary assistant, routes work", dept: 'lead', fixedSeat: true, look: { g: 'f', skin: '#f1d3b5', hair: '#6b4226', hs: 'bob', outfit: '#eaa7b6', os: 'blouse-skirt', skirt: '#c97d8f', acc: ['pearls'] } },
   { id: 'eng-lead', name: "Engineering Lead", tag: "Eng Lead", role: "Runs engineering", dept: 'eng', look: { g: 'm', skin: '#9a6240', hair: '#1a1a1f', hs: 'short', outfit: '#4a5068', os: 'hoodie', acc: ['glasses'] } },
   { id: 'audit-eng', name: "Nightly Audit Engineer", tag: "Audit Eng", role: "Nightly audits", dept: 'eng', look: { g: 'm', skin: '#6e4129', hair: '#111111', hs: 'buzz', beard: true, outfit: '#2d4a6a', os: 'shirt' } },
   { id: 'tinkabot', name: "tinkabot", tag: "tinkabot", role: "Builds and tinkers", dept: 'eng', look: { g: 'x', skin: '#aab3bd', hair: '#aab3bd', hs: 'bald', outfit: '#d98a4a', os: 'shirt', acc: ['robot'] } },
@@ -32,4 +35,7 @@ export const TEAM = [
   { id: 'ai-drian', name: "Ai-drian", tag: "Ai-drian", role: "Adrian's stand-in", dept: 'ops', look: { g: 'm', skin: '#e6c09a', hair: '#5a3a22', hs: 'short', outfit: '#2d3b55', os: 'shirt', acc: ['tie'] } },
   { id: 'track-record', name: "Track Record Review", tag: "Track Rec", role: "Reviews track records", dept: 'ops', look: { g: 'f', skin: '#f1d3b5', hair: '#2a1c14', hs: 'long', outfit: '#8aa05a', os: 'blouse-skirt', skirt: '#4a4f63', acc: ['glasses'] } },
   { id: 'photo', name: "Photo Collage", tag: "Photo", role: "Makes photo collages", dept: 'ops', look: { g: 'f', skin: '#c68b5e', hair: '#b3452a', hs: 'bob', outfit: '#e0a050', os: 'dress' } },
+  { id: 'recon', name: "Recon", tag: "Recon", role: "Engineering researcher", dept: 'eng', look: { g: 'm', skin: '#c68b5e', hair: '#1a1a1f', hs: 'short', outfit: '#4f6b3a', os: 'hoodie', acc: ['glasses'] } },
+  { id: 'planner', name: "Planner", tag: "Planner", role: "Writes PR briefs", dept: 'eng', look: { g: 'f', skin: '#f1d3b5', hair: '#5a3a22', hs: 'bun', outfit: '#8a6fb5', os: 'blouse-skirt', skirt: '#3d3358', acc: ['lanyard'] } },
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: `cloud-${n}`, name: `Cloud agent ${n}`, tag: `Cloud ${n}`, role: 'Cloud agent run by Engineering Lead', dept: 'eng', cloud: true, look: { g: 'x', skin: '#aab3bd', hair: '#aab3bd', hs: 'bald', outfit: '#5b8fd9', os: 'hoodie', acc: ['robot'] } })),
 ];

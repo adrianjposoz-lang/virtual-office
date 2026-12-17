@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEPARTMENTS, TEAM } from './team.js';
-import { FLOOR, LEAD_BOX, DOOR, ZONES, desks, SOFAS } from './layout.js';
+import { FLOOR, LEAD_BOX, DOOR, ZONES, desks, SOFAS, MEETING, meetingSeats } from './layout.js';
 
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, metalness: 0, ...o });
 function box(parent, w, h, d, color, x, y, z, o) {
@@ -13,15 +13,16 @@ function canvasTex(w, h, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return { canvas: c, ctx, tex: t };
 }
-function floorLabel(scene, text, x, z, w, size, alpha) {
+function floorLabel(scene, text, x, z, w, size, alpha, wall) {
   const t = canvasTex(1024, 256, (ctx, W, H) => {
-    ctx.fillStyle = 'rgba(255,255,255,' + (alpha || 0.42) + ')'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = wall ? wall.color : 'rgba(255,255,255,' + (alpha || 0.42) + ')'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     let px = 170; ctx.font = '700 ' + px + 'px system-ui, sans-serif';
     const tw = ctx.measureText(text).width; if (tw > W * 0.94) { px = Math.floor(px * W * 0.94 / tw); ctx.font = '700 ' + px + 'px system-ui, sans-serif'; }
     ctx.fillText(text, W / 2, H / 2);
   });
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4), new THREE.MeshBasicMaterial({ map: t.tex, transparent: true, depthWrite: false }));
-  m.rotation.x = -Math.PI / 2; m.position.set(x, 0.05, z); scene.add(m);
+  if (wall) m.position.set(x, wall.y, z); else { m.rotation.x = -Math.PI / 2; m.position.set(x, 0.05, z); }
+  scene.add(m);
 }
 
 export function buildOffice(scene) {
@@ -37,7 +38,8 @@ export function buildOffice(scene) {
   for (const [key, d] of Object.entries(DEPARTMENTS)) {
     const z = ZONES[key]; if (!z) continue;
     box(scene, z.w, 0.04, z.d, d.color, z.x, 0.02, z.z).castShadow = false;
-    floorLabel(scene, d.name, z.x, key === 'lead' ? z.z + 3.2 : z.z + 2.5, Math.min(z.w - 1.4, 7.5), 120);
+    if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, 1, { y: 3.0, color: d.color });
+    else floorLabel(scene, d.name, z.x, z.labelZ, Math.min(z.w - 1.4, 7.5), 120);
   }
 
   // ---- desks, chairs, monitors
@@ -84,11 +86,16 @@ export function buildOffice(scene) {
   }
   box(scene, 0.04, 1.4, 1.8, '#d9d3c4', FLOOR.w / 2 - 0.2, 2.3, 3);
 
-  // ---- waiting bench
-  box(scene, 5.4, 0.1, 0.8, '#b08a52', -24.5, 0.55, -3.4);
-  box(scene, 5.4, 0.8, 0.1, '#8b6b3b', -24.5, 0.95, -3.9);
-  box(scene, 0.1, 0.55, 0.7, '#6d532f', -27.1, 0.27, -3.4); box(scene, 0.1, 0.55, 0.7, '#6d532f', -21.9, 0.27, -3.4);
-  floorLabel(scene, 'WAITING ON YOU', -24.5, 0.5, 5.2, 56, 0.4);
+  // ---- meeting room (north-east): carpet, long table, chairs
+  box(scene, MEETING.w, 0.04, MEETING.d, '#5f7f86', MEETING.x, 0.02, MEETING.z).castShadow = false;
+  box(scene, MEETING.table.w, 0.1, MEETING.table.d, '#a98660', MEETING.x, 1.0, MEETING.z);
+  for (const s of [-1, 1]) box(scene, 0.12, 1.0, MEETING.table.d - 0.2, '#8d6e4d', MEETING.x + s * (MEETING.table.w / 2 - 0.3), 0.5, MEETING.z);
+  for (const s of meetingSeats) {
+    const back = s.face === 0 ? -0.42 : 0.42;
+    box(scene, 0.8, 0.1, 0.8, '#3b4252', s.x, 0.75, s.z); box(scene, 0.1, 0.75, 0.1, '#2a2f3b', s.x, 0.37, s.z);
+    box(scene, 0.8, 0.9, 0.1, '#3b4252', s.x, 1.25, s.z + back);
+  }
+  floorLabel(scene, 'MEETING ROOM', MEETING.x, MEETING.z + MEETING.d / 2 - 1.0, 6, 120, 0.42);
 
   // ---- break room (south wall): counter, fridge, table
   box(scene, 9, 1.1, 1.0, '#9aa3a8', 2.5, 0.55, 16.3); box(scene, 1.2, 2.6, 1.0, '#c4c9cc', -3.6, 1.3, 16.3);
@@ -153,8 +160,8 @@ export function buildOffice(scene) {
     const { ctx, tex } = board; const W = 1024, H = 512;
     ctx.fillStyle = '#10161f'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#9fb0c4'; ctx.font = '600 44px system-ui'; ctx.fillText('TEAM STATUS', 40, 72);
-    const rows = [['Working', info.counts.working, '#4e9a6a'], ['Waiting on you', info.counts.waiting, '#e8aa3c'], ['Error', info.counts.error, '#e05d4f'], ['Idle', info.counts.idle, '#7c8a9c']];
-    rows.forEach((r, i) => { const y = 150 + i * 70; ctx.fillStyle = r[2]; ctx.beginPath(); ctx.arc(60, y - 14, 18, 0, 7); ctx.fill(); ctx.fillStyle = '#e8ecf2'; ctx.font = '600 52px system-ui'; ctx.fillText(r[0], 100, y); ctx.textAlign = 'right'; ctx.fillText(String(r[1]), W - 60, y); ctx.textAlign = 'left'; });
+    const rows = [['Working', info.counts.working, '#4e9a6a'], ['Waiting on you', info.counts.waiting, '#e8aa3c'], ['Error', info.counts.error, '#e05d4f'], ['In a meeting', info.counts.meeting ?? 0, '#5f9fb0'], ['Idle', info.counts.idle, '#7c8a9c']];
+    rows.forEach((r, i) => { const y = 140 + i * 62; ctx.fillStyle = r[2]; ctx.beginPath(); ctx.arc(60, y - 14, 18, 0, 7); ctx.fill(); ctx.fillStyle = '#e8ecf2'; ctx.font = '600 52px system-ui'; ctx.fillText(r[0], 100, y); ctx.textAlign = 'right'; ctx.fillText(String(r[1]), W - 60, y); ctx.textAlign = 'left'; });
     ctx.fillStyle = info.tone || '#9fb0c4'; ctx.font = '600 38px system-ui'; ctx.fillText(info.footer || '', 40, 470);
     tex.needsUpdate = true;
   }

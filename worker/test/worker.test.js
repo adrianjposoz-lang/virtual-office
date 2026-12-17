@@ -1,7 +1,7 @@
 import { createExecutionContext, createScheduledController, reset, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CODES, TTL_MS } from '../../shared/status.js';
+import { CODES, SLOT_TTL_MS, TTL_MS } from '../../shared/status.js';
 import { FUZZ } from '../../test/fuzz-corpus.js';
 import { TEST_KEYS } from './keys.js';
 import worker, { LIMITS, clientKey } from '../index.js';
@@ -33,7 +33,7 @@ describe('auth', () => {
     const r = await post({ bot: 'grace', code: 'reviewing' });
     expect(r.status).toBe(200);
     const feed = await getFeed();
-    expect(feed.bots).toEqual([{ bot: 'grace', code: 'reviewing', handoffTo: null, updatedAt: expect.any(String) }]);
+    expect(feed.bots).toEqual([{ bot: 'grace', code: 'reviewing', handoffTo: null, pr: null, updatedAt: expect.any(String), lastWorkAt: expect.any(String) }]);
     expect(feed.team).toBe('adrian');
   });
 
@@ -129,7 +129,93 @@ describe('allowlist', () => {
   it('accepts every bot code and a handoff to a teammate', async () => {
     for (const code of Object.keys(CODES).filter((c) => CODES[c].from === 'bot')) expect((await post({ bot: 'grace', code })).status).toBe(200);
     expect((await post({ bot: 'grace', code: 'handing_off', handoffTo: 'nora' })).status).toBe(200);
-    expect((await getFeed()).bots).toEqual([{ bot: 'grace', code: 'handing_off', handoffTo: 'nora', updatedAt: expect.any(String) }]);
+    expect((await getFeed()).bots).toEqual([{ bot: 'grace', code: 'handing_off', handoffTo: 'nora', pr: null, updatedAt: expect.any(String), lastWorkAt: expect.any(String) }]);
+  });
+});
+
+describe('in_meeting', () => {
+  it('accepts in_meeting from Ai-drian and serves it, and still rejects an unknown code', async () => {
+    expect((await post({ bot: 'ai-drian', code: 'in_meeting' })).status).toBe(200);
+    expect((await post({ bot: 'ai-drian', code: 'in_a_meeting' })).status).toBe(400);
+    expect((await getFeed()).bots.map((/** @type {any} */ b) => [b.bot, b.code])).toEqual([['ai-drian', 'in_meeting']]);
+  });
+});
+
+describe('Recon and Planner', () => {
+  it('accepts their pings with the team key and serves them', async () => {
+    expect((await post({ bot: 'recon', code: 'researching' })).status).toBe(200);
+    expect((await post({ bot: 'planner', code: 'drafting' })).status).toBe(200);
+    expect((await post({ bot: 'planner', code: 'drafting', pr: 'leadbase #159' })).status).toBe(400);
+    expect((await getFeed()).bots.map((/** @type {any} */ b) => [b.bot, b.code])).toEqual([['recon', 'researching'], ['planner', 'drafting']]);
+  });
+});
+
+describe('cloud slots', () => {
+  it('accepts a slot with a "repo #123" label and serves only slot, code, label and times', async () => {
+    expect((await post({ bot: 'cloud-1', code: 'building', pr: 'leadbase #159' })).status).toBe(200);
+    expect((await post({ bot: 'cloud-2', code: 'testing' })).status).toBe(200);
+    const bots = (await getFeed()).bots;
+    expect(bots).toEqual([
+      { bot: 'cloud-1', code: 'building', handoffTo: null, pr: 'leadbase #159', updatedAt: expect.any(String), lastWorkAt: expect.any(String) },
+      { bot: 'cloud-2', code: 'testing', handoffTo: null, pr: null, updatedAt: expect.any(String), lastWorkAt: expect.any(String) },
+    ]);
+  });
+
+  it.each([
+    ['a PR title', { bot: 'cloud-1', code: 'building', pr: 'Fix login redirect for SSO users' }],
+    ['a branch name', { bot: 'cloud-1', code: 'building', pr: 'cursor/fix-login-99c9' }],
+    ['owner/repo', { bot: 'cloud-1', code: 'building', pr: 'adrian/leadbase #159' }],
+    ['a URL', { bot: 'cloud-1', code: 'building', pr: 'https://github.com/adrian/leadbase/pull/159' }],
+    ['an over-length label', { bot: 'cloud-1', code: 'building', pr: 'a'.repeat(31) + ' #159' }],
+    ['uppercase', { bot: 'cloud-1', code: 'building', pr: 'Leadbase #159' }],
+    ['extra whitespace', { bot: 'cloud-1', code: 'building', pr: 'leadbase  #159 ' }],
+    ['cloud-9', { bot: 'cloud-9', code: 'building' }],
+    ['a label from a bot that is not a cloud slot', { bot: 'grace', code: 'reviewing', pr: 'leadbase #159' }],
+    ['an extra free-text field from a slot', { bot: 'cloud-1', code: 'building', task: 'Fix the login page' }],
+    ['a repo field from a slot', { bot: 'cloud-1', code: 'building', repo: 'leadbase' }],
+  ])('rejects %s with 400 and stores nothing', async (_name, body) => {
+    const r = await post(body);
+    expect(r.status).toBe(400);
+    expect((await getFeed()).bots).toEqual([]);
+  });
+
+  it('rejects every fuzz string as a slot label', async () => {
+    for (const pr of FUZZ) expect((await post({ bot: 'cloud-1', code: 'building', pr })).status, JSON.stringify(pr).slice(0, 60)).not.toBe(200);
+    expect((await getFeed()).bots).toEqual([]);
+  });
+
+  it('turns a slot that has not reported for SLOT_TTL_MS quiet and drops its label, even from done', async () => {
+    const at = Date.now();
+    await runInDurableObject(store('adrian'), (_i, state) => state.storage.put('bots', {
+      'cloud-1': { code: 'done', handoffTo: null, pr: 'leadbase #159', updatedAt: at - SLOT_TTL_MS + 60_000, lastWorkAt: at - SLOT_TTL_MS },
+      'cloud-2': { code: 'done', handoffTo: null, pr: 'leadbase #160', updatedAt: at - SLOT_TTL_MS - 60_000, lastWorkAt: at - SLOT_TTL_MS - 60_000 },
+      sora: { code: 'done', handoffTo: null, updatedAt: at - SLOT_TTL_MS - 60_000 },
+    }));
+    expect((await getFeed()).bots.map((/** @type {any} */ b) => [b.bot, b.code, b.pr, b.lastWorkAt === null])).toEqual([
+      ['cloud-1', 'done', 'leadbase #159', false], ['cloud-2', 'quiet', null, true], ['sora', 'done', null, true],
+    ]);
+  });
+});
+
+describe('lastWorkAt', () => {
+  const lastWork = async () => Date.parse((await getFeed()).bots[0].lastWorkAt);
+
+  it('is set by a work code and kept through done and idle', async () => {
+    expect((await post({ bot: 'sora', code: 'idle' })).status).toBe(200);
+    expect((await getFeed()).bots[0].lastWorkAt).toBeNull();
+    await post({ bot: 'sora', code: 'testing' });
+    const worked = await lastWork();
+    expect(worked).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 5));
+    await post({ bot: 'sora', code: 'done' });
+    expect(await lastWork()).toBe(worked);
+    await post({ bot: 'sora', code: 'idle' });
+    expect(await lastWork()).toBe(worked);
+    await post({ bot: 'sora', code: 'in_meeting' });
+    expect(await lastWork()).toBe(worked);
+    await new Promise((r) => setTimeout(r, 5));
+    await post({ bot: 'sora', code: 'reviewing' });
+    expect(await lastWork()).toBeGreaterThan(worked);
   });
 });
 
@@ -211,7 +297,7 @@ describe('routes', () => {
   it('serves the feed with open CORS and a short public cache', async () => {
     const r = await exports.default.fetch(`${BASE}/status.json`);
     expect(r.headers.get('access-control-allow-origin')).toBe('*');
-    expect(r.headers.get('cache-control')).toBe('public, max-age=15');
+    expect(r.headers.get('cache-control')).toBe('public, max-age=5');
   });
 
   it.each(['?team=nobody', '?team=__proto__', '?team=constructor'])('404s unknown teams (%s)', async (q) => {

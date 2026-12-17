@@ -1,9 +1,9 @@
 // virtual-office-status: keeps each bot's latest status code. Bots never send text.
-//   POST /status       Authorization: Bearer <team key>, body {bot, code, handoffTo?}
-//   GET  /status.json[?team=name]  -> {updatedAt, lastReportAt, team, bots: [{bot, code, handoffTo, updatedAt}]}
+//   POST /status       Authorization: Bearer <team key>, body {bot, code, handoffTo?, pr? (cloud slots only)}
+//   GET  /status.json[?team=name]  -> {updatedAt, lastReportAt, team, bots: [{bot, code, handoffTo, pr, updatedAt, lastWorkAt}]}
 // Secret KEYS = JSON {"team": "key", ...}; keys shorter than 32 characters are ignored.
 import { DurableObject } from 'cloudflare:workers';
-import { effectiveCode, parseReport } from '../shared/status.js';
+import { effectiveCode, parseReport, stateOf } from '../shared/status.js';
 import { DEFAULT_TEAM, TEAM_BOTS } from '../shared/teams.js';
 
 export const LIMITS = Object.freeze({
@@ -21,7 +21,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
 const tooMany = () => json({ error: 'too many requests' }, 429, { 'retry-after': '60' });
 
-/** @typedef {{ code: string, handoffTo: string | null, updatedAt: number }} Entry */
+/** @typedef {{ code: string, handoffTo: string | null, pr?: string | null, updatedAt: number, lastWorkAt?: number | null }} Entry */
 /** @typedef {{ KEYS?: string, STORE: DurableObjectNamespace<StatusStore>, GUARD: DurableObjectNamespace<Guard> }} Env */
 
 /** @param {Env} env @returns {Array<[string, string]>} */
@@ -63,11 +63,11 @@ async function readCapped(request) {
 }
 
 /** @param {Record<string, Entry>} bots @param {ReadonlyArray<string>} allowed */
-const keepAllowed = (bots, allowed) => Object.fromEntries(Object.entries(bots).filter(([bot, e]) => typeof e === 'object' && e !== null && Number.isFinite(e.updatedAt) && parseReport({ bot, code: e.code, handoffTo: e.handoffTo }, allowed).ok));
+const keepAllowed = (bots, allowed) => Object.fromEntries(Object.entries(bots).filter(([bot, e]) => typeof e === 'object' && e !== null && Number.isFinite(e.updatedAt) && parseReport({ bot, code: e.code, handoffTo: e.handoffTo, ...(e.pr != null && { pr: e.pr }) }, allowed).ok));
 
 /** One per team: the latest code for each bot, plus a per-team rate limit. */
 export class StatusStore extends DurableObject {
-  /** @param {{ bot: string, code: string, handoffTo: string | null }} report @param {number} now @returns {Promise<boolean>} false when rate limited */
+  /** @param {{ bot: string, code: string, handoffTo: string | null, pr: string | null }} report @param {number} now @returns {Promise<boolean>} false when rate limited */
   async record(report, now) {
     const s = this.ctx.storage, minute = Math.floor(now / 60_000);
     const rate = /** @type {{ minute: number, count: number } | undefined} */ (await s.get('rate')) ?? { minute, count: 0 };
@@ -75,22 +75,24 @@ export class StatusStore extends DurableObject {
     rate.count++;
     if (rate.count > LIMITS.perTeamPerMinute) { await s.put('rate', rate); return false; }
     const bots = /** @type {Record<string, Entry> | undefined} */ (await s.get('bots')) ?? {};
-    bots[report.bot] = { code: report.code, handoffTo: report.handoffTo, updatedAt: now };
+    const lastWorkAt = stateOf(report.code) === 'working' ? now : bots[report.bot]?.lastWorkAt ?? null;
+    bots[report.bot] = { code: report.code, handoffTo: report.handoffTo, pr: report.pr, updatedAt: now, lastWorkAt };
     await s.put({ bots, rate, lastReportAt: now, heartbeatAt: now });
     return true;
   }
 
   /** @param {ReadonlyArray<string>} allowed @param {number} now */
   async view(allowed, now) {
-    const s = this.ctx.storage;
+    const got = await this.ctx.storage.get(['bots', 'heartbeatAt', 'lastReportAt']);
     /** @type {Record<string, Entry>} */
-    const bots = keepAllowed((await s.get('bots')) ?? {}, allowed);
+    const bots = keepAllowed(/** @type {Record<string, Entry> | undefined} */ (got.get('bots')) ?? {}, allowed);
+    const iso = (/** @type {unknown} */ t) => (typeof t === 'number' && Number.isFinite(t) ? new Date(t).toISOString() : null);
     return {
-      heartbeatAt: /** @type {number | undefined} */ (await s.get('heartbeatAt')) ?? null,
-      lastReportAt: /** @type {number | undefined} */ (await s.get('lastReportAt')) ?? null,
+      heartbeatAt: /** @type {number | undefined} */ (got.get('heartbeatAt')) ?? null,
+      lastReportAt: /** @type {number | undefined} */ (got.get('lastReportAt')) ?? null,
       bots: Object.entries(bots).map(([bot, e]) => {
-        const code = effectiveCode(e.code, e.updatedAt, now);
-        return { bot, code, handoffTo: code === e.code ? e.handoffTo : null, updatedAt: new Date(e.updatedAt).toISOString() };
+        const code = effectiveCode(e.code, e.updatedAt, now, bot), fresh = code === e.code;
+        return { bot, code, handoffTo: fresh ? e.handoffTo : null, pr: fresh ? e.pr ?? null : null, updatedAt: iso(e.updatedAt), lastWorkAt: fresh ? iso(e.lastWorkAt) : null };
       }),
     };
   }
@@ -174,7 +176,7 @@ async function getStatus(url, env) {
   const now = Date.now();
   const v = await env.STORE.get(env.STORE.idFromName(team)).view(TEAM_BOTS[team], now);
   const iso = (/** @type {number | null} */ t) => (t ? new Date(t).toISOString() : null);
-  return json({ updatedAt: iso(v.heartbeatAt ?? now), lastReportAt: iso(v.lastReportAt), team, bots: v.bots }, 200, { ...CORS, 'cache-control': 'public, max-age=15' });
+  return json({ updatedAt: iso(v.heartbeatAt ?? now), lastReportAt: iso(v.lastReportAt), team, bots: v.bots }, 200, { ...CORS, 'cache-control': 'public, max-age=5' });
 }
 
 export default {
