@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LINGER_MS, MEETING, ZONES, desks, doorQueue, loungeSeats, meetingSeats, placeFor, route } from '../src/layout.js';
+import { DOOR, LEAD_BOX, LINGER_MS, MEETING, ZONES, desks, doorQueue, loungeSeats, meetingSeats, placeFor, route } from '../src/layout.js';
 import { POLL_MS, pollDelay } from '../src/poll.js';
 import { TEAM } from '../src/team.js';
 
@@ -83,6 +83,16 @@ describe('walking routes', () => {
         expect(clashes(s, desks[b.id].seat, [b.id, 'meeting chair ' + i]), b.id + ' from meeting chair ' + i).toEqual([]);
       });
     }
+  });
+
+  it('leaves room for seated legs (about 1 m) between every meeting chair and the table', () => {
+    for (const s of meetingSeats) expect(Math.abs(s.z - MEETING.z) - MEETING.table.d / 2).toBeGreaterThanOrEqual(1.0);
+  });
+
+  it('keeps the knocker, skirt included (0.5 m), clear of the glass wall and the door posts', () => {
+    const k = /** @type {any} */ (doorQueue[0]);
+    expect(Math.abs(k.z - LEAD_BOX.z1)).toBeGreaterThanOrEqual(0.5);
+    for (const postX of [DOOR.x - 1, DOOR.x + 1, LEAD_BOX.x1]) expect(Math.abs(k.x - postX)).toBeGreaterThan(0.5 + 0.075);
   });
 
   it('keeps the knocker off the way into the Lead Office', () => {

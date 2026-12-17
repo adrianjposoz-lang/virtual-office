@@ -95,7 +95,7 @@ export function buildOffice(scene) {
     box(scene, 0.8, 0.1, 0.8, '#3b4252', s.x, 0.75, s.z); box(scene, 0.1, 0.75, 0.1, '#2a2f3b', s.x, 0.37, s.z);
     box(scene, 0.8, 0.9, 0.1, '#3b4252', s.x, 1.25, s.z + back);
   }
-  floorLabel(scene, 'MEETING ROOM', MEETING.x, MEETING.z + MEETING.d / 2 - 1.0, 6, 120, 0.42);
+  floorLabel(scene, 'MEETING ROOM', MEETING.x, MEETING.z + MEETING.d / 2 - 1.1, 6, 120, 0.42);
 
   // ---- break room (south wall): counter, fridge, table
   box(scene, 9, 1.1, 1.0, '#9aa3a8', 2.5, 0.55, 16.3); box(scene, 1.2, 2.6, 1.0, '#c4c9cc', -3.6, 1.3, 16.3);
@@ -169,7 +169,7 @@ export function buildOffice(scene) {
 
   // ---- plants & decor
   const plant = (x, z) => { cyl(0.35, 0.5, '#7a5a3c', x, 0.25, z); const l = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), mat('#4c8a55')); l.position.set(x, 1.0, z); l.castShadow = true; scene.add(l); };
-  [[-27, 0.5], [13, -15.5], [-17, -15.5], [-17.2, -6.6], [27, 13.5], [14.5, 14], [-27, 15.5], [27, -0.5], [-8, 8], [16, 10]].forEach(([x, z]) => plant(x, z));
+  [[-27, 0.5], [13, -15.5], [-17, -15.5], [-17.2, -7.8], [27, 13.5], [14.5, 14], [-27, 15.5], [27, -0.5], [-8, 8], [16, 10]].forEach(([x, z]) => plant(x, z));
 
   // ---- lights
   const hemi = new THREE.HemisphereLight('#dfe8f5', '#59606d', 0.75); scene.add(hemi);
