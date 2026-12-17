@@ -121,7 +121,7 @@ export function buildOffice(scene) {
       } else if (s.kind === 'map') {
         ctx.fillStyle = '#26364a'; ctx.beginPath();
         const pts = [[40,90],[120,70],[250,80],[380,70],[470,110],[455,170],[420,200],[400,260],[350,250],[300,285],[250,260],[200,240],[130,225],[80,190],[50,140]];
-        ctx.moveTo(...pts[0]); for (const p of pts.slice(1)) ctx.lineTo(...p); ctx.closePath(); ctx.fill();
+        ctx.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]); ctx.closePath(); ctx.fill();
         for (let i = 0; i < 6; i++) { const p = pts[(i * 2) % pts.length]; const r = 5 + 4 * Math.abs(Math.sin(now / 700 + i)); ctx.fillStyle = 'rgba(232,170,60,0.85)'; ctx.beginPath(); ctx.arc(p[0] + 20 - i * 3, p[1] + 40 + i * 6, r, 0, 7); ctx.fill(); }
         ctx.fillStyle = '#9fb0c4'; ctx.font = '16px system-ui'; ctx.fillText('Markets (decoration)', 24, 28);
       } else {

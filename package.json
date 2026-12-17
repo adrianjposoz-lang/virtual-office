@@ -8,12 +8,26 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json && tsc -p src/tsconfig.json && tsc -p worker/tsconfig.json",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "worker:dev": "wrangler dev --config worker/wrangler.toml"
   },
   "dependencies": {
     "three": "^0.170.0"
   },
   "devDependencies": {
-    "vite": "^6.0.0"
+    "@cloudflare/vitest-plugin": "^1.12.1",
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "^7.0.2",
+    "vite": "^6.0.0",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.175.0"
   }
 }
