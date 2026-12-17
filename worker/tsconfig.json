@@ -11,5 +11,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["index.js", "test", "../shared"]
+  "include": ["index.js", "test", "presence", "../shared"]
 }

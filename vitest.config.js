@@ -10,6 +10,7 @@ export default defineConfig({
         plugins: [cloudflareTest({ wrangler: { configPath: './worker/wrangler.toml' }, miniflare: { bindings: { KEYS: JSON.stringify(TEST_KEYS) } } })],
         test: { name: 'worker', include: ['worker/test/**/*.test.js'] },
       },
+      { test: { name: 'presence', include: ['worker/presence/**/*.test.js'], environment: 'node' } },
     ],
   },
 });
