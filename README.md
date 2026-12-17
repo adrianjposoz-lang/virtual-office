@@ -22,7 +22,11 @@ Inspired by Dallas's post and prompt, and the video that explains it:
 - **DEMO VIEW · not connected**: no status file yet. Bots sit at their desks and now and then one gets up for coffee or a hand-off. This is fake and says so.
 - **SIMULATION**: the Simulate Work button. Browser only. Never touches real data.
 
-## How the real data gets in
+## How the real data gets in (push)
+
+Bots push their status to a small Cloudflare Worker (`worker/`). See `STATUS-PING.md` for the one-line command and the rule to give every bot. The page reads `https://virtual-office-status.adrianposoz.workers.dev/status.json` every 60 seconds and falls back to the GitHub `status` branch file below if the Worker can't be reached. The feed also supports hand-offs (`handoffTo`).
+
+### Fallback: the `status` branch
 
 A scheduled job writes `status.json` to a separate branch called `status` (so updating it never redeploys the site). The page reads it from:
 

@@ -7,8 +7,9 @@ import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
-const DEFAULT_FEED = 'https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json';
-const feedUrl = params.get('demo') === '1' ? null : (params.get('feed') || DEFAULT_FEED);
+const WORKER_FEED = 'https://virtual-office-status.adrianposoz.workers.dev/status.json';   // live pushes from the bots
+const GITHUB_FEED = 'https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json';   // fallback
+const feedUrls = params.get('demo') === '1' ? [] : params.get('feed') ? [params.get('feed')] : [WORKER_FEED, GITHUB_FEED];
 const phone = () => innerWidth < 700;
 
 // ---------- renderer / camera
@@ -71,23 +72,37 @@ let feedMode = 'demo', feedUpdatedAt = null, firstLive = true;
 const sim = { on: false };
 function applyMode() { for (const b of bots) b.simulating = feedMode === 'demo' || sim.on; }
 
-async function pollFeed() {
-  if (!feedUrl) return;
-  try {
-    const url = feedUrl + (feedUrl.includes('?') ? '&' : '?') + 't=' + Date.now();
-    const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
-    const j = await r.json(); if (!j || !Array.isArray(j.bots)) throw new Error('bad format');
-    const wasDemo = feedMode === 'demo';
-    feedMode = 'live'; feedUpdatedAt = Date.parse(j.updatedAt) || feedUpdatedAt || Date.now();
-    const seen = new Set();
-    for (const e of j.bots) { const b = byKey[String(e.id || '').toLowerCase()] || byKey[String(e.name || '').toLowerCase()]; if (!b) continue; seen.add(b); setStatus(b, b.live, { state: e.state, line: e.line, updatedAt: feedUpdatedAt }, null, firstLive); }
-    for (const b of bots) if (!seen.has(b) && firstLive) setStatus(b, b.live, { state: 'idle', line: 'No report yet' }, null, true);
-    applyMode();
-    if (firstLive || wasDemo) { for (const b of bots) b.snap(); firstLive = false; }
-    updateNote();
-  } catch (e) { /* no feed yet or offline: stay as we are (demo look until the first good report) */ }
+let feedFails = 0, heartbeatAt = null; const seenReport = {};
+async function fetchFeed(base) {
+  const url = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
+  const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
+  const j = await r.json(); if (!j || !Array.isArray(j.bots)) throw new Error('bad format'); return j;
 }
-if (feedUrl) { pollFeed(); setInterval(pollFeed, 60000); }
+async function pollFeed() {
+  let j = null, fromWorker = false;
+  for (const u of feedUrls) { try { j = await fetchFeed(u); fromWorker = u === WORKER_FEED; break; } catch (e) { /* try the next source */ } }
+  if (!j) { feedFails++; return; }
+  feedFails = 0;
+  const wasDemo = feedMode === 'demo';
+  feedMode = 'live';
+  heartbeatAt = Date.parse(j.updatedAt) || heartbeatAt || Date.now();
+  feedUpdatedAt = Date.parse(j.lastReportAt) || Date.parse(j.updatedAt) || feedUpdatedAt || Date.now();   // time of the latest report
+  const seen = new Set(), handoffs = [];
+  for (const e of j.bots) {
+    const b = byKey[String(e.id || '').toLowerCase()] || byKey[String(e.name || '').toLowerCase()]; if (!b) continue; seen.add(b);
+    setStatus(b, b.live, { state: e.state, line: e.line, updatedAt: feedUpdatedAt }, null, firstLive);
+    // hand-offs are only drawn for the validated push feed, and only for new reports
+    const at = Date.parse(e.updatedAt) || 0, to = fromWorker && e.handoffTo ? byKey[String(e.handoffTo).toLowerCase()] : null;
+    if (to && to !== b && at > (seenReport[b.info.id] || 0) && !firstLive && wasDemo === false) handoffs.push([b, to]);
+    if (at) seenReport[b.info.id] = at;
+  }
+  for (const b of bots) if (!seen.has(b) && firstLive) setStatus(b, b.live, { state: 'idle', line: 'No report yet' }, null, true);
+  applyMode();
+  if (firstLive || wasDemo) { for (const b of bots) b.snap(); firstLive = false; }
+  else for (const [from, to] of handoffs) if (!from.busy && from.atDesk && !to.simulating) from.startExcursion('handoff', desks[to.info.id].stand, 2.4, true);
+  updateNote();
+}
+if (feedUrls.length) { pollFeed(); setInterval(pollFeed, 60000); }
 
 // ---------- demo / Simulate Work: mostly seated and typing, now and then someone gets up for a short trip
 const WORK = ['Reviewing a loan file', 'Drafting a short summary', 'Checking lender conditions', 'Running tests', 'Updating the pipeline', 'Preparing a draft for approval', 'Syncing the calendar', 'Cleaning up notes'];
@@ -180,14 +195,19 @@ function frame() {
   noteT += dt;
   if (noteT > 1) {
     noteT = 0; updateNote();
-    const w = $('warn'); const stale = feedStale() && !sim.on;
-    w.style.display = stale && afterHours() ? 'block' : 'none'; w.textContent = 'After hours';
+    const w = $('warn'); const stale = feedStale() && !sim.on; let msg = '';
+    if (feedMode === 'live' && !sim.on) {
+      if (feedFails >= 3) msg = 'Feed unreachable';
+      else if (heartbeatAt && Date.now() - heartbeatAt > 45 * 60 * 1000) msg = 'No heartbeat for 45+ minutes';
+      else if (feedUpdatedAt && Date.now() - feedUpdatedAt > 45 * 60 * 1000) msg = afterHours() ? 'After hours' : 'No reports for 45+ minutes';
+    }
+    w.style.display = msg ? 'block' : 'none'; w.textContent = msg;
     const footer = sim.on ? 'SIMULATION' : feedMode === 'live' ? (stale ? 'Last update: ' + fmtCT(feedUpdatedAt) : 'LIVE \u00b7 updated ' + (feedUpdatedAt ? fmtCT(feedUpdatedAt) : '')) : 'DEMO \u00b7 NOT CONNECTED';
     const key = JSON.stringify([counts, footer]); if (key !== boardKey) { boardKey = key; office.drawBoard({ counts, footer, tone: sim.on ? '#c98a1b' : feedMode === 'live' ? '#4e9a6a' : '#9fb0c4' }); }
   }
   controls.update(); renderer.render(scene, camera); requestAnimationFrame(frame);
 }
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
-window.__office = { bots, startSim, stopSim, mode: () => feedMode, errors: [] };
+window.__office = { bots, startSim, stopSim, poll: pollFeed, mode: () => feedMode, errors: [] };
 updateNote(); frame();
 if (params.get('simulate') === '1') startSim();
