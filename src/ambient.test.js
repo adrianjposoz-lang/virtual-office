@@ -98,6 +98,18 @@ describe('live-mode ambient activities', () => {
     expect(most).toBeLessThanOrEqual(3);
   });
 
+  it('drops the walk home, mug and all, when a real status arrives on the way back from coffee', () => {
+    const b = byId('sora');
+    b.startExcursion('coffee', { x: 1.5, z: 15.1, face: 0, sit: false, aisle: 3.2, area: 'break' }, 0.5, false, { ambient: true });
+    for (let i = 0; i < 2000 && !(b.roaming && !b.exc && b.path.length); i++) b.update(0.05);
+    for (let i = 0; i < 10; i++) b.update(0.05);
+    expect(b.mug.visible).toBe(true);
+    live(b, 'reviewing'); b.update(0.05);
+    expect(b.roaming).toBe(false);
+    expect(b.mug.visible).toBe(false);
+    expect(b.path.at(-1)).toMatchObject({ x: desks.sora.seat.x, z: desks.sora.seat.z });
+  });
+
   it('sends only one bot at a time to the window, however many want to go', () => {
     const WINDOW = () => 0.75;   // a fixed draw that picks the window activity
     let seen = 0;

@@ -186,24 +186,28 @@ for (const b of bots) {
   tagLayer.appendChild(d); b.tag = d; b.tagPr = pr;
   b.tagLift = b.info.cloud ? [0, -30, -60][(desks[b.info.id].col ?? 0) % 3] : 0;   // neighbouring labelled cloud tags sit at three heights
 }
-const measure = (b) => ({ w: b.tag.offsetWidth + 4, h: b.tag.offsetHeight + 2 });
-const tagSize = new Map(bots.map((b) => [b, measure(b)]));
+const measure = (b) => ({ w: b.tag.offsetWidth + 4, h: b.tag.offsetHeight });
+/** @type {Map<any, { w: number, h: number }>} */ const tagSize = new Map();   // measured while shown; dropped when the PR label changes
 const v = new THREE.Vector3();
-// Nearest tags keep their spot; a tag that would overlap one already placed takes the closest free line above or below.
+// Tags of bots that have stood still longest are placed first and keep their line while it is free,
+// so walkers' tags move to make room; otherwise a tag takes the closest free line above or below.
 const LINES = [0, -1, 1, -2, 2, -3];
 function placeTags() {
   const shown = [];
   for (const b of bots) {
     v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1 && b.group.visible;
-    const pr = b.status.pr || ''; if (b.tagPr.textContent !== pr) { b.tagPr.textContent = pr; b.tagPr.style.display = pr ? 'block' : 'none'; tagSize.set(b, measure(b)); }
+    const pr = b.status.pr || ''; if (b.tagPr.textContent !== pr) { b.tagPr.textContent = pr; b.tagPr.style.display = pr ? 'block' : 'none'; tagSize.delete(b); }
     b.tag.style.display = vis ? 'block' : 'none';
-    if (vis) shown.push({ b, x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight - (pr ? b.tagLift : 0), ...tagSize.get(b) });
+    b.stillFor = b.moving ? 0 : b.stillFor + 1;
+    if (!vis) continue;
+    if (!tagSize.has(b)) tagSize.set(b, measure(b));
+    shown.push({ b, x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight - (pr ? b.tagLift : 0), ...tagSize.get(b) });
   }
-  shown.sort((a, c) => c.y - a.y);
+  shown.sort((a, c) => c.b.stillFor - a.b.stillFor || c.y - a.y);
   const placed = [];
-  for (const t of shown) {
-    const hits = (y) => placed.some((p) => Math.abs(p.x - t.x) < (p.w + t.w) / 2 && Math.abs(p.y - y) < (p.h + t.h) / 2);
-    const line = LINES.find((k) => !hits(t.y + k * t.h)); t.y += (line ?? -1) * t.h;
+  for (const t of shown) {   // tags hang above their anchor, so a box spans [y - h, y]
+    const hits = (y) => placed.some((p) => Math.abs(p.x - t.x) < (p.w + t.w) / 2 && Math.abs(p.y - p.h / 2 - (y - t.h / 2)) < (p.h + t.h) / 2);
+    const line = [t.b.tagLine, ...LINES].find((k) => !hits(t.y + k * t.h)) ?? -1; t.b.tagLine = line; t.y += line * t.h;
     placed.push(t); t.b.tag.style.transform = `translate(${t.x}px,${t.y}px) translate(-50%,-100%)`;
   }
 }

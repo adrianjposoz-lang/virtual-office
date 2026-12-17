@@ -65,8 +65,8 @@ export function buildOffice(scene) {
   // ---- carpets with department names lettered in (kept clear of furniture)
   for (const [key, d] of Object.entries(DEPARTMENTS)) {
     const z = ZONES[key]; if (!z) continue;
-    box(scene, z.w + 0.3, 0.03, z.d + 0.3, new THREE.Color(d.color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;
-    box(scene, z.w, 0.04, z.d, d.color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
+    box(scene, z.w, 0.03, z.d, new THREE.Color(d.color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;   // binding stays inside the zone
+    box(scene, z.w - 0.3, 0.04, z.d - 0.3, d.color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
     if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, undefined, { y: 3.0, color: '#' + new THREE.Color(d.color).multiplyScalar(0.62).getHexString() });
     else floorLabel(scene, d.name, z.x, z.labelZ, Math.min(z.w - 1.4, 7.5), 120);
   }
@@ -133,8 +133,8 @@ export function buildOffice(scene) {
   for (const z of [2.1, 3.9]) box(scene, 0.06, 1.55, 0.06, '#8a8f98', FLOOR.w / 2 - 0.2, 0.78, z);   // whiteboard stand
 
   // ---- meeting room (north-east): carpet, long table, chairs
-  box(scene, MEETING.w + 0.3, 0.03, MEETING.d + 0.3, '#3b4f53', MEETING.x, 0.015, MEETING.z).castShadow = false;
-  box(scene, MEETING.w, 0.04, MEETING.d, '#5f7f86', MEETING.x, 0.02, MEETING.z, { map: carpetTex(MEETING.w / 2, MEETING.d / 2) }).castShadow = false;
+  box(scene, MEETING.w, 0.03, MEETING.d, '#3b4f53', MEETING.x, 0.015, MEETING.z).castShadow = false;
+  box(scene, MEETING.w - 0.3, 0.04, MEETING.d - 0.3, '#5f7f86', MEETING.x, 0.02, MEETING.z, { map: carpetTex(MEETING.w / 2, MEETING.d / 2) }).castShadow = false;
   box(scene, MEETING.table.w, 0.1, MEETING.table.d, '#c09468', MEETING.x, 1.0, MEETING.z);
   for (const s of [-1, 1]) box(scene, 0.12, 1.0, MEETING.table.d - 0.2, '#8d6748', MEETING.x + s * (MEETING.table.w / 2 - 0.3), 0.5, MEETING.z);
   for (const s of meetingSeats) {

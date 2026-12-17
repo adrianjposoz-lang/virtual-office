@@ -1,6 +1,6 @@
 // Live-mode ambient life: bots with nothing to report pick small activities on their own.
 // Browser only. It never touches a bot's status, so the board, cards and labels keep showing the feed.
-import { AISLE_S, FACE, breakSlots } from './layout.js';
+import { AISLE_S, FACE, breakSlots, loungeSeats } from './layout.js';
 
 /**
  * A bot may roam only while every rule says yes; a feature that needs to keep bots put adds a rule.
@@ -42,7 +42,7 @@ let lastStart = -Infinity;
 
 /** Called every frame in live mode. Bots only start trips while free; Bot.update cancels them when a real status arrives. */
 export function roamTick(bots, now, rand = Math.random) {
-  const free = bots.filter((b) => canRoam(b) && !b.busy && !b.roaming && !bots.some((o) => o.exc?.partner === b));
+  const free = bots.filter((b) => canRoam(b) && !b.busy && !b.roaming && b.loc === loungeSeats[b.index] && !bots.some((o) => o.exc?.partner === b));
   let roaming = bots.filter((b) => b.roaming).length;   // out on an activity or walking back from one
   const walkers = bots.filter((b) => b.path.length).length;
   const taken = new Set(bots.map((b) => b.exc?.loc)), open = (loc) => !taken.has(loc);

@@ -32,7 +32,7 @@ export class Bot {
     this.live = { state: 'idle', line: lineFor('no_report'), code: 'no_report', pr: null, lastWorkAt: null };
     this.sim = { state: 'idle', line: lineFor('idle'), code: 'idle', revertAt: 0 };
     this.simulating = false;
-    /** @type {HTMLDivElement | null} */ this.tag = null; /** @type {HTMLDivElement | null} */ this.tagPr = null; this.tagLift = 0;
+    /** @type {HTMLDivElement | null} */ this.tag = null; /** @type {HTMLDivElement | null} */ this.tagPr = null; this.tagLift = 0; this.tagLine = 0; this.stillFor = 0;
     this.path = []; this.loc = null; this.dest = null; this.exc = null; this.moving = false; this.sitting = false; this.v = 0;
     this.meetingSeat = null; this.waitSince = 0; this.state = undefined;
     this.build(scene);
@@ -123,7 +123,7 @@ export class Bot {
 
   place(P) { this.group.position.set(P.x, 0, P.z); this.group.rotation.y = P.face; this.loc = P; this.dest = P; this.path = []; this.sitting = !!P.sit; this.arrivedFace = undefined; }
   snap() {
-    this.exc = null; this.roaming = false; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = 0;
+    this.exc = null; this.roaming = false; this.mugCarry = false; this.mug.visible = false; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = 0;
     const want = this.desiredLocation(); this.group.visible = want !== null; this.place(want ?? desks[this.info.id].seat);
   }
 
@@ -164,6 +164,7 @@ export class Bot {
     if (this.exc?.ambient && !canRoam(this)) {   // a real status always beats an ambient activity: head straight there
       this.exc = null; this.roaming = false; const want = this.desiredLocation(); if (want && want !== this.dest) this.goTo(want);
     }
+    if (this.roaming && !this.exc && !canRoam(this)) { this.roaming = false; this.mugCarry = false; }   // called away on the walk back
     const friend = this.exc?.partner; if (friend && (friend.busy || !canRoam(friend))) this.exc = null;   // the friend left, so the chat is over
     if (this.exc && this.exc.arrived) { this.exc.t -= dt; if (this.exc.t <= 0) { this.mugCarry = this.exc.kind === 'coffee'; this.exc = null; this.envelope.visible = false; } }
     if (this.state !== st.state) { this.state = st.state; this.waitSince = performance.now(); if (st.state !== 'meeting') this.meetingSeat = null; }
