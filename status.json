@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-17T15:05:44.662Z",
+  "updatedAt": "2026-12-17T15:35:40.352Z",
   "bots": [
     {
       "id": "13cc608f-5a27-4c98-83d4-96e965ad4472",
@@ -64,8 +64,8 @@
     {
       "id": "ba3d4cb2-ac17-43ec-8c6b-4d8787d50b17",
       "name": "batch dialer manager",
-      "state": "waiting",
-      "line": "Waiting on Adrian's OK"
+      "state": "working",
+      "line": "Reviewing overnight call activity"
     },
     {
       "id": "2401095f-1e9a-4096-a2c8-560207756fd8",
