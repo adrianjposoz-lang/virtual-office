@@ -63,7 +63,7 @@ async function readCapped(request) {
 }
 
 /** @param {Record<string, Entry>} bots @param {ReadonlyArray<string>} allowed */
-const keepAllowed = (bots, allowed) => Object.fromEntries(Object.entries(bots).filter(([bot, e]) => allowed.includes(bot) && parseReport({ bot, code: e.code }, allowed).ok));
+const keepAllowed = (bots, allowed) => Object.fromEntries(Object.entries(bots).filter(([bot, e]) => parseReport({ bot, code: e.code }, allowed).ok));
 
 /** One per team: the latest code for each bot, plus a per-team rate limit. */
 export class StatusStore extends DurableObject {
