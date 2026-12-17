@@ -1,7 +1,8 @@
 // The only status wording the office can ever show. Bots send a code; nobody sends text.
 // from: 'bot' = bots may send it, 'system' = the Worker or page sets it, 'demo' = Simulate Work only.
+import { CLOUD_SLOTS } from './teams.js';
 
-/** @typedef {'working' | 'waiting' | 'error' | 'idle'} State */
+/** @typedef {'working' | 'waiting' | 'error' | 'idle' | 'meeting'} State */
 /** @typedef {{ state: State, text: string, from: 'bot' | 'system' | 'demo' }} CodeInfo */
 
 /** @type {Readonly<Record<string, CodeInfo>>} */
@@ -25,6 +26,7 @@ export const CODES = Object.freeze({
   error_blocked:    { state: 'error', text: 'Blocked, needs help', from: 'bot' },
   idle:             { state: 'idle', text: 'Idle', from: 'bot' },
   done:             { state: 'idle', text: 'Finished a task', from: 'bot' },
+  in_meeting:       { state: 'meeting', text: 'In a meeting', from: 'bot' },
   quiet:            { state: 'idle', text: 'Quiet for a while', from: 'system' },
   no_report:        { state: 'idle', text: 'No report yet', from: 'system' },
   demo_coffee:      { state: 'working', text: 'Grabbing a coffee', from: 'demo' },
@@ -33,9 +35,13 @@ export const CODES = Object.freeze({
 });
 
 /** A status older than this turns into "quiet". Idle never expires. */
-export const TTL_MS = Object.freeze({ working: 10 * 60_000, waiting: 4 * 3_600_000, error: 2 * 3_600_000 });
+export const TTL_MS = Object.freeze({ working: 10 * 60_000, waiting: 4 * 3_600_000, error: 2 * 3_600_000, meeting: 4 * 3_600_000 });
+/** A cloud slot older than this turns into "quiet" whatever its code, idle included. */
+export const SLOT_TTL_MS = 2 * 3_600_000;
+/** The only extra a cloud slot may send: repo short name and PR number, e.g. "leadbase #159". */
+export const PR_LABEL = /^[a-z0-9-]{1,30} #\d{1,6}$/;
 
-const REPORT_KEYS = new Set(['bot', 'code', 'handoffTo']);
+const REPORT_KEYS = new Set(['bot', 'code', 'handoffTo', 'pr']);
 const FEED_ENTRY_KEYS = new Set(['bot', 'code', 'handoffTo', 'updatedAt']);
 const FEED_KEYS = new Set(['updatedAt', 'lastReportAt', 'bots']);
 
@@ -54,26 +60,35 @@ export function lineFor(code) {
 /** @param {string} code @returns {State} */
 export const stateOf = (code) => CODES[code].state;
 
+/** @param {unknown} bot */
+export const isCloudSlot = (bot) => typeof bot === 'string' && CLOUD_SLOTS.includes(bot);
+/** @param {unknown} bot @param {unknown} pr */
+const isPrLabel = (bot, pr) => isCloudSlot(bot) && typeof pr === 'string' && PR_LABEL.test(pr);
+
 /**
- * Parse one bot report: exactly {bot, code, handoffTo?}, nothing else.
+ * Parse one bot report: exactly {bot, code, handoffTo?}, plus pr? for cloud slots only, nothing else.
  * @param {unknown} body @param {ReadonlyArray<string>} bots this team's allowed bot slugs
- * @returns {{ ok: true, report: { bot: string, code: string, handoffTo: string | null } } | { ok: false, error: string }}
+ * @returns {{ ok: true, report: { bot: string, code: string, handoffTo: string | null, pr: string | null } } | { ok: false, error: string }}
  */
 export function parseReport(body, bots) {
   if (!isObject(body)) return { ok: false, error: 'body must be a JSON object' };
   const extra = Object.keys(body).filter((k) => !REPORT_KEYS.has(k));
   if (extra.length) return { ok: false, error: 'only bot, code and handoffTo are allowed' };
-  const { bot, code, handoffTo } = body;
+  const { bot, code, handoffTo, pr } = body;
   if (typeof bot !== 'string' || !bots.includes(bot)) return { ok: false, error: 'bot is not on this team' };
   if (!isCode(code, ['bot'])) return { ok: false, error: 'code is not on the list' };
   if (handoffTo != null && (typeof handoffTo !== 'string' || handoffTo === bot || !bots.includes(handoffTo))) return { ok: false, error: 'handoffTo must be another bot on this team' };
-  return { ok: true, report: { bot, code: /** @type {string} */ (code), handoffTo: /** @type {string | null} */ (handoffTo ?? null) } };
+  if (Object.hasOwn(body, 'pr') && !isPrLabel(bot, pr)) return { ok: false, error: 'pr is only for cloud slots, as "repo #123"' };
+  return { ok: true, report: { bot, code: /** @type {string} */ (code), handoffTo: /** @type {string | null} */ (handoffTo ?? null), pr: /** @type {string | null} */ (pr ?? null) } };
 }
 
-/** The code to show now: stale statuses turn into "quiet". @param {string} code @param {number} updatedAt @param {number} now */
-export function effectiveCode(code, updatedAt, now) {
-  const ttl = /** @type {Record<string, number | undefined>} */ (TTL_MS)[stateOf(code)];
-  return ttl !== undefined && now - updatedAt > ttl ? 'quiet' : code;
+/**
+ * The code to show now: stale statuses turn into "quiet". Cloud slots also go quiet after SLOT_TTL_MS.
+ * @param {string} code @param {number} updatedAt @param {number} now @param {string} [bot]
+ */
+export function effectiveCode(code, updatedAt, now, bot) {
+  const ttl = /** @type {Record<string, number | undefined>} */ (TTL_MS)[stateOf(code)] ?? Infinity;
+  return now - updatedAt > (isCloudSlot(bot) ? Math.min(ttl, SLOT_TTL_MS) : ttl) ? 'quiet' : code;
 }
 
 /**
@@ -81,7 +96,8 @@ export function effectiveCode(code, updatedAt, now) {
  * A feed whose entries are all unrecognised (an old or foreign format) counts as no feed, so the page falls back.
  * Stale entries expire here too, so the status-branch fallback ages like the Worker feed.
  * @param {unknown} feed @param {ReadonlyArray<string>} bots @param {number} now
- * @returns {{ updatedAt: number | null, lastReportAt: number | null, bots: Array<{ bot: string, code: string, handoffTo: string | null, updatedAt: number | null }> } | null}
+ * @returns {{ updatedAt: number | null, lastReportAt: number | null, bots: Array<FeedEntry> } | null}
+ * @typedef {{ bot: string, code: string, handoffTo: string | null, pr: string | null, updatedAt: number | null, lastWorkAt: number | null }} FeedEntry
  */
 export function parseFeed(feed, bots, now) {
   if (!isObject(feed) || !Array.isArray(feed.bots)) return null;
@@ -90,9 +106,10 @@ export function parseFeed(feed, bots, now) {
   for (const e of feed.bots.slice(0, 200)) {
     if (!isObject(e) || typeof e.bot !== 'string' || !bots.includes(e.bot) || seen.has(e.bot) || !isCode(e.code, ['bot', 'system'])) continue;
     seen.add(e.bot);
-    const updatedAt = time(e.updatedAt), code = updatedAt === null ? /** @type {string} */ (e.code) : effectiveCode(/** @type {string} */ (e.code), updatedAt, now);
-    const to = code === e.code && typeof e.handoffTo === 'string' && bots.includes(e.handoffTo) && e.handoffTo !== e.bot ? e.handoffTo : null;
-    out.push({ bot: e.bot, code, handoffTo: to, updatedAt });
+    const updatedAt = time(e.updatedAt), code = updatedAt === null ? /** @type {string} */ (e.code) : effectiveCode(/** @type {string} */ (e.code), updatedAt, now, e.bot);
+    const fresh = code === e.code;
+    const to = fresh && typeof e.handoffTo === 'string' && bots.includes(e.handoffTo) && e.handoffTo !== e.bot ? e.handoffTo : null;
+    out.push({ bot: e.bot, code, handoffTo: to, pr: fresh && isPrLabel(e.bot, e.pr) ? /** @type {string} */ (e.pr) : null, updatedAt, lastWorkAt: fresh ? time(e.lastWorkAt) : null });
   }
   if (feed.bots.length > 0 && out.length === 0) return null;
   return { updatedAt: time(feed.updatedAt), lastReportAt: time(feed.lastReportAt), bots: out };

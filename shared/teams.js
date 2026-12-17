@@ -9,3 +9,6 @@ export const TEAM_BOTS = Object.freeze({
 });
 
 export const DEFAULT_TEAM = 'adrian';
+
+/** Generic cloud-agent slots: the only reporters allowed to add a PR label. */
+export const CLOUD_SLOTS = Object.freeze(TEAM.filter((b) => b.cloud).map((b) => b.id));
