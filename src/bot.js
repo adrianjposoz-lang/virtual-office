@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { desks, loungeSeats, meetingSeats, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S } from './layout.js';
+import { desks, loungeSeats, meetingSeats, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S, CORRIDOR_X, SOFAS } from './layout.js';
 import { lineFor } from '../shared/status.js';
 import { canRoam } from './ambient.js';
 
@@ -23,7 +23,8 @@ const bubbleTexture = () => spriteTexture((x) => {
 // Textures need a DOM canvas, so they are made the first time a sprite shows.
 const TEX = {};
 const tex = (k) => (TEX[k] ??= k === 'bubble' ? bubbleTexture() : k === 'waiting' ? markerTexture('!', '#e8aa3c') : markerTexture('x', '#d9453a'));
-const PHASE = (i) => i * 2.399;   // golden-angle spread keeps idle motion out of sync
+const PHASE = (i) => i * 2.399;
+const LOUNGE_GAPS = [...new Set(SOFAS.map((s) => s.z - 1.5)), Math.max(...SOFAS.map((s) => s.z)) + 1.5];   // walkways between sofa rows   // golden-angle spread keeps idle motion out of sync
 
 export class Bot {
   constructor(info, scene, index) {
@@ -56,7 +57,7 @@ export class Bot {
       if (L.os === 'blouse-skirt') add(part(tw + 0.02, 0.12, td + 0.02, mat(skirtC), 0, 1.0, 0));   // waistband
     }
     if (L.os === 'coat') add(part(0.8, 0.95, 0.46, mat('#f2f2ee'), 0, 0.98, 0));
-    if (L.os === 'hoodie') { add(part(0.5, 0.2, 0.2, outfit, 0, 1.82, -0.2)); add(part(0.3, 0.28, 0.04, mat('#3a3f50'), 0, 1.15, 0.21)); }
+    if (L.os === 'hoodie') { add(part(0.5, 0.2, 0.2, outfit, 0, 1.82, -0.2)).userData.body = true; add(part(0.3, 0.28, 0.04, mat('#3a3f50'), 0, 1.15, 0.21)); }
     if (L.os === 'shirt' && !fem) add(part(0.22, 0.1, 0.05, mat('#f4f4f0'), 0, 1.74, 0.2));   // collar
 
     // head
@@ -75,7 +76,7 @@ export class Bot {
       if (hs === 'short') add(part(0.6, 0.3, 0.1, hair, 0, 2.15, -0.3));
       if (hs === 'bob') { add(part(0.12, 0.5, 0.56, hair, -0.32, 2.0, 0)); add(part(0.12, 0.5, 0.56, hair, 0.32, 2.0, 0)); add(part(0.64, 0.55, 0.12, hair, 0, 2.0, -0.3)); add(part(0.6, 0.12, 0.08, hair, 0, 2.3, 0.3)); }
       if (hs === 'long') { add(part(0.12, 0.85, 0.5, hair, -0.32, 1.85, -0.04)); add(part(0.12, 0.85, 0.5, hair, 0.32, 1.85, -0.04)); add(part(0.66, 1.0, 0.12, hair, 0, 1.8, -0.3)); add(part(0.6, 0.12, 0.08, hair, 0, 2.3, 0.3)); }
-      if (hs === 'ponytail') { add(part(0.6, 0.35, 0.1, hair, 0, 2.12, -0.3)); add(part(0.1, 0.4, 0.5, hair, -0.32, 2.05, 0)); add(part(0.1, 0.4, 0.5, hair, 0.32, 2.05, 0)); add(part(0.16, 0.12, 0.16, mat('#e8e0d0'), 0.3, 2.0, -0.3)); const tail = add(part(0.2, 0.85, 0.18, hair, 0.36, 1.55, -0.28)); tail.rotation.z = -0.12; }
+      if (hs === 'ponytail') { add(part(0.6, 0.35, 0.1, hair, 0, 2.12, -0.3)); add(part(0.1, 0.4, 0.5, hair, -0.32, 2.05, 0)); add(part(0.1, 0.4, 0.5, hair, 0.32, 2.05, 0)); add(part(0.16, 0.12, 0.16, mat('#e8e0d0'), 0.3, 2.0, -0.3)); const tail = add(part(0.2, 0.85, 0.18, hair, 0.36, 1.55, -0.28)); tail.rotation.z = -0.12; tail.userData.head = true; }
       if (hs === 'bun') { add(part(0.6, 0.3, 0.1, hair, 0, 2.12, -0.3)); const b = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), hair); b.position.set(0, 2.55, -0.18); b.castShadow = true; add(b); }
       if (hs === 'curly') { add(part(0.14, 0.45, 0.6, hair, -0.36, 2.05, 0)); add(part(0.14, 0.45, 0.6, hair, 0.36, 2.05, 0)); }
     }
@@ -105,8 +106,8 @@ export class Bot {
 
     // everything above the neck turns together for glances
     this.head = new THREE.Group(); this.head.position.set(0, 1.78, 0); g.add(this.head);
-    for (const o of [...g.children]) if (o !== this.head && o instanceof THREE.Mesh && o.position.y > 1.78) this.head.attach(o);
-    this.mug = part(0.15, 0.18, 0.15, mat('#f2efe9'), 0, -0.74, 0.12); this.mug.visible = false; this.armR.add(this.mug); this.mugCarry = false; this.stride = 0;
+    for (const o of [...g.children]) if (o !== this.head && o instanceof THREE.Mesh && ((o.position.y > 1.78 && !o.userData.body) || o.userData.head)) this.head.attach(o);
+    this.mug = part(0.15, 0.18, 0.15, mat('#f2efe9'), 0, -0.74, 0.12); this.mug.visible = false; this.armR.add(this.mug); this.mugCarry = false; this.stride = 0; this.roaming = false;
     // envelope carried during hand-offs
     this.envelope = new THREE.Group(); this.envelope.add(part(0.5, 0.05, 0.34, mat('#f2f2ee'), 0, 0, 0)); this.envelope.add(part(0.22, 0.06, 0.12, mat('#c9453b'), 0, 0.01, 0));
     this.envelope.position.set(0, 1.35, 0.6); this.envelope.visible = false; g.add(this.envelope);
@@ -122,7 +123,7 @@ export class Bot {
 
   place(P) { this.group.position.set(P.x, 0, P.z); this.group.rotation.y = P.face; this.loc = P; this.dest = P; this.path = []; this.sitting = !!P.sit; this.arrivedFace = undefined; }
   snap() {
-    this.exc = null; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = 0;
+    this.exc = null; this.roaming = false; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = 0;
     const want = this.desiredLocation(); this.group.visible = want !== null; this.place(want ?? desks[this.info.id].seat);
   }
 
@@ -143,15 +144,17 @@ export class Bot {
   static claim(seats, key) { const used = new Set(Bot.all.map((b) => b[key]).filter(Boolean)); return seats.find((s) => !used.has(s)) ?? null; }
   /** Place in the knock queue: first come, first at the door. */
   static queueRank(bot) { return Bot.all.filter((b) => b.spot === 'door').sort((a, b) => a.waitSince - b.waitSince || a.index - b.index).indexOf(bot); }
-  static walkers() { return Bot.all.filter((b) => b.path.length > 0).length; }
+  /** Bots walking for a real reason; ambient trips never hold one of these back. */
+  static walkers() { return Bot.all.filter((b) => b.path.length > 0 && !b.roaming).length; }
 
   // A short trip away from the desk: coffee, handoff, research screens, a lounge break ...
-  startExcursion(kind, loc, seconds, envelope, extra) { this.exc = { kind, loc, t: seconds, arrived: loc === this.dest && !this.path.length, ...extra }; this.envelope.visible = false; this.excEnvelope = !!envelope; }
+  startExcursion(kind, loc, seconds, envelope, extra) { this.exc = { kind, loc, t: seconds, arrived: loc === this.dest && !this.path.length, ...extra }; this.envelope.visible = false; this.excEnvelope = !!envelope; this.roaming = !!extra?.ambient; }
   get busy() { return !!this.exc || this.path.length > 0; }
 
   goTo(P) {
     let from = { x: this.x, z: this.z, aisle: this.loc?.aisle ?? AISLE_S, area: this.loc?.area ?? 'lounge', gapZ: this.loc?.gapZ, via: this.loc?.via };
     if (this.path.length) from = { x: this.x, z: this.z, area: 'free', gapZ: undefined, via: undefined, aisle: Math.abs(this.z - AISLE_N) < Math.abs(this.z - AISLE_S) ? AISLE_N : AISLE_S };
+    if (this.path.length && this.x > CORRIDOR_X + 1 && this.z > LOUNGE_GAPS[0] - 1) from = { ...from, area: 'lounge', gapZ: LOUNGE_GAPS.reduce((a, g) => (Math.abs(g - this.z) < Math.abs(a - this.z) ? g : a)) };   // leave the lounge between sofa rows
     this.path = route(from, P).map(([x, z]) => new THREE.Vector3(x, 0, z));
     this.dest = P; this.sitting = false; this.arrivedFace = undefined;
   }
@@ -159,14 +162,16 @@ export class Bot {
   update(dt) {
     const st = this.status;
     if (this.exc?.ambient && !canRoam(this)) {   // a real status always beats an ambient activity: head straight there
-      this.exc = null; const want = this.desiredLocation(); if (want !== this.dest) this.goTo(want);
+      this.exc = null; this.roaming = false; const want = this.desiredLocation(); if (want && want !== this.dest) this.goTo(want);
     }
+    const friend = this.exc?.partner; if (friend && (friend.busy || !canRoam(friend))) this.exc = null;   // the friend left, so the chat is over
     if (this.exc && this.exc.arrived) { this.exc.t -= dt; if (this.exc.t <= 0) { this.mugCarry = this.exc.kind === 'coffee'; this.exc = null; this.envelope.visible = false; } }
     if (this.state !== st.state) { this.state = st.state; this.waitSince = performance.now(); if (st.state !== 'meeting') this.meetingSeat = null; }
     const want = this.desiredLocation();
     if (want === null) { if (this.group.visible) { this.group.visible = false; this.place(desks[this.info.id].seat); } return; }
     if (!this.group.visible) { this.group.visible = true; this.place(desks[this.info.id].seat); }
-    if (this.dest !== want && (this.path.length || Bot.walkers() < MAX_WALKERS)) { if (this.path.length === 0 || this.dest !== want) this.goTo(want); }
+    if (this.dest !== want && (this.path.length || this.roaming || Bot.walkers() < MAX_WALKERS)) { if (this.path.length === 0 || this.dest !== want) this.goTo(want); }
+    if (this.roaming && !this.exc && !this.path.length && this.dest === want) this.roaming = false;   // an activity done in place, like a stretch
     if (this.exc && this.excEnvelope) this.envelope.visible = this.exc.arrived || this.path.length > 0;
 
     // walk along the path, accelerating and easing in smoothly
@@ -187,9 +192,11 @@ export class Bot {
       if (!this.path.length) {
         this.loc = this.dest; this.sitting = !!this.dest.sit; this.v = 0; this.arrivedFace = this.dest.face; this.mugCarry = false;
         if (this.exc && this.exc.loc === this.dest) this.exc.arrived = true;
+        if (!this.exc?.ambient) this.roaming = false;
         if (Bot.still) { this.group.rotation.y = this.dest.face; this.arrivedFace = undefined; }
       }
-    } else if (this.arrivedFace !== undefined) {
+    } else if (this.arrivedFace !== undefined && Bot.still) { this.group.rotation.y = this.arrivedFace; this.arrivedFace = undefined; }
+    else if (this.arrivedFace !== undefined) {
       let d = this.arrivedFace - this.group.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
       this.group.rotation.y += d * Math.min(1, dt * 6); if (Math.abs(d) < 0.01) this.arrivedFace = undefined;
     }
@@ -198,7 +205,7 @@ export class Bot {
     const s = st.state;
     this.marker.visible = (s === 'waiting' || s === 'error') && !this.moving && !this.exc;
     if (this.marker.visible) setMap(this.marker, tex(s));
-    this.bubble.visible = !this.moving && Bot.all.some((o) => o.exc?.kind === 'chat' && o.exc.arrived && (o === this || o.exc.partner === this));
+    this.bubble.visible = !this.moving && canRoam(this) && Bot.all.some((o) => o.exc?.kind === 'chat' && o.exc.arrived && (o === this || o.exc.partner === this));
     if (this.bubble.visible) setMap(this.bubble, tex('bubble'));
   }
 

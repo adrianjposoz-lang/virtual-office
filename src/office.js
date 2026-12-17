@@ -58,9 +58,9 @@ export function buildOffice(scene) {
   box(scene, FLOOR.w, 0.3, FLOOR.d, '#ffffff', 0, -0.15, 0, { map: woodTex(FLOOR.w / 4, FLOOR.d / 4) });
   box(scene, FLOOR.w, 4.2, 0.3, '#eadccb', 0, 2.1, -FLOOR.d / 2);
   box(scene, 0.3, 4.2, FLOOR.d, '#e2d3bf', -FLOOR.w / 2, 2.1, 0);
-  // wainscot and crown trim
-  box(scene, FLOOR.w, 1.1, 0.06, '#9b7656', 0, 0.55, -FLOOR.d / 2 + 0.17); box(scene, FLOOR.w, 0.1, 0.1, '#f5ede2', 0, 1.12, -FLOOR.d / 2 + 0.19);
-  box(scene, 0.06, 1.1, FLOOR.d, '#93704f', -FLOOR.w / 2 + 0.17, 0.55, 0); box(scene, 0.1, 0.1, FLOOR.d, '#f5ede2', -FLOOR.w / 2 + 0.19, 1.12, 0);
+  // skirting and rail, kept below the team board and the research screens
+  box(scene, FLOOR.w, 0.4, 0.06, '#9b7656', 0, 0.2, -FLOOR.d / 2 + 0.17); box(scene, FLOOR.w, 0.06, 0.1, '#f5ede2', 0, 0.42, -FLOOR.d / 2 + 0.19);
+  box(scene, 0.06, 0.4, FLOOR.d, '#93704f', -FLOOR.w / 2 + 0.17, 0.2, 0); box(scene, 0.1, 0.06, FLOOR.d, '#f5ede2', -FLOOR.w / 2 + 0.19, 0.42, 0);
 
   // ---- carpets with department names lettered in (kept clear of furniture)
   for (const [key, d] of Object.entries(DEPARTMENTS)) {
@@ -130,6 +130,7 @@ export function buildOffice(scene) {
   const wb = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.4), new THREE.MeshStandardMaterial({ map: doodles.tex, roughness: 0.6 }));
   wb.rotation.y = -Math.PI / 2; wb.position.set(FLOOR.w / 2 - 0.23, 2.3, 3); scene.add(wb);
   box(scene, 0.04, 1.5, 1.9, '#b8bcc4', FLOOR.w / 2 - 0.2, 2.3, 3);
+  for (const z of [2.1, 3.9]) box(scene, 0.06, 1.55, 0.06, '#8a8f98', FLOOR.w / 2 - 0.2, 0.78, z);   // whiteboard stand
 
   // ---- meeting room (north-east): carpet, long table, chairs
   box(scene, MEETING.w + 0.3, 0.03, MEETING.d + 0.3, '#3b4f53', MEETING.x, 0.015, MEETING.z).castShadow = false;

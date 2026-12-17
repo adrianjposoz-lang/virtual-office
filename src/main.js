@@ -189,7 +189,8 @@ for (const b of bots) {
 const measure = (b) => ({ w: b.tag.offsetWidth + 4, h: b.tag.offsetHeight + 2 });
 const tagSize = new Map(bots.map((b) => [b, measure(b)]));
 const v = new THREE.Vector3();
-// Nearest tags keep their spot; a tag that would overlap one already placed steps up a line.
+// Nearest tags keep their spot; a tag that would overlap one already placed takes the closest free line above or below.
+const LINES = [0, -1, 1, -2, 2, -3];
 function placeTags() {
   const shown = [];
   for (const b of bots) {
@@ -201,7 +202,8 @@ function placeTags() {
   shown.sort((a, c) => c.y - a.y);
   const placed = [];
   for (const t of shown) {
-    for (let k = 0; k < 2 && placed.some((p) => Math.abs(p.x - t.x) < (p.w + t.w) / 2 && Math.abs(p.y - t.y) < (p.h + t.h) / 2); k++) t.y -= t.h;
+    const hits = (y) => placed.some((p) => Math.abs(p.x - t.x) < (p.w + t.w) / 2 && Math.abs(p.y - y) < (p.h + t.h) / 2);
+    const line = LINES.find((k) => !hits(t.y + k * t.h)); t.y += (line ?? -1) * t.h;
     placed.push(t); t.b.tag.style.transform = `translate(${t.x}px,${t.y}px) translate(-50%,-100%)`;
   }
 }
@@ -250,7 +252,7 @@ function frame() {
     const footer = sim.on ? 'SIMULATION' : feedMode === 'live' ? (stale ? 'Last update: ' + fmtCT(feedUpdatedAt) : 'LIVE \u00b7 updated ' + (feedUpdatedAt ? fmtCT(feedUpdatedAt) : '')) : 'DEMO \u00b7 NOT CONNECTED';
     const key = JSON.stringify([counts, footer]); if (key !== boardKey) { boardKey = key; office.drawBoard({ counts, footer, tone: sim.on ? '#c98a1b' : feedMode === 'live' ? '#4e9a6a' : '#9fb0c4' }); }
   }
-  controls.update(); renderer.render(scene, camera); rafId = requestAnimationFrame(frame);
+  controls.update(); renderer.render(scene, camera); if (!document.hidden) rafId = requestAnimationFrame(frame);
 }
 document.addEventListener('visibilitychange', () => { cancelAnimationFrame(rafId); if (!document.hidden) { clock.getDelta(); rafId = requestAnimationFrame(frame); } });
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });

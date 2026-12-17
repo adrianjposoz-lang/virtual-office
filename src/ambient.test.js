@@ -4,15 +4,19 @@ import { Bot } from './bot.js';
 import { roamRules, roamTick } from './ambient.js';
 import { desks, loungeSeats } from './layout.js';
 import { TEAM } from './team.js';
+import { lineFor, stateOf } from '../shared/status.js';
 
 // Sprite textures draw on a canvas; node has none, so hand them one that ignores drawing.
 const noop = new Proxy({}, { get: () => () => {} });
 globalThis.document ??= /** @type {any} */ ({ createElement: () => ({ getContext: () => noop }) });
 
 const COFFEE = () => 0.4;   // a fixed draw that picks the coffee activity
+const seeded = (n) => () => ((n = (n * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 let bots, now = 0;
 
-function live(b, state) { b.simulating = false; b.live = { state, line: state }; }
+function live(b, code, extra = {}) { b.simulating = false; b.live = { state: stateOf(code), line: lineFor(code), code, pr: null, lastWorkAt: null, ...extra }; }
+const byId = (id) => bots.find((b) => b.info.id === id);
+const step = (dt, rand = Math.random) => { now += dt * 1000; roamTick(bots, now, rand); for (const b of bots) b.update(dt); };
 /** Run the live-mode loop until some bot heads off on an ambient activity. */
 function startOne() {
   for (let i = 0; i < 20; i++) { now += 10_000; roamTick(bots, now, COFFEE); const b = bots.find((o) => o.exc?.ambient); if (b) return b; }
@@ -30,13 +34,13 @@ describe('live-mode ambient activities', () => {
     const b = startOne();
     b.update(0.016);
     expect(b.path.length).toBeGreaterThan(0);
-    expect(b.status.state).toBe('idle');
+    expect(b.status.code).toBe('idle');
   });
 
   it('drops the activity and routes the bot to its desk once its real code is a work code', () => {
     const b = startOne();
     b.update(0.016);
-    live(b, 'working');
+    live(b, 'building');
     b.update(0.016);
     const seat = desks[b.info.id].seat;
     expect(b.exc).toBeNull();
@@ -45,26 +49,73 @@ describe('live-mode ambient activities', () => {
   });
 
   it('leaves the board counts to the feed status only', () => {
-    live(bots[5], 'working'); live(bots[6], 'waiting'); live(bots[7], 'error');
+    live(byId('sora'), 'reviewing'); live(byId('donald'), 'waiting_approval'); live(byId('goofy'), 'error'); live(byId('ai-drian'), 'in_meeting');
     const before = Bot.counts(bots);
     const b = startOne(); b.update(0.016);
     expect(b.exc?.ambient).toBe(true);
     expect(Bot.counts(bots)).toEqual(before);
-    expect(before).toEqual({ working: 1, waiting: 1, error: 1, idle: TEAM.length - 3 });
+    const shown = bots.filter((o) => o.group.visible).length;
+    expect(before).toEqual({ working: 1, waiting: 1, error: 1, meeting: 1, idle: shown - 4 });
   });
 
-  it('never moves the lead, simulated bots, or a bot another rule keeps put', () => {
-    const lead = bots.find((b) => b.info.dept === 'lead');
-    const kept = bots.find((b) => b.info.id === 'ai-drian');
-    for (const b of bots.slice(1, 4)) b.simulating = true;
+  it('never moves Grace, a lingering bot, a bot in a meeting, simulated bots, or a bot another rule keeps put', () => {
+    const grace = byId('grace'), linger = byId('nora'), meeting = byId('ai-drian'), kept = byId('photo'), simmed = [byId('sora'), byId('mickey')];
+    live(linger, 'done', { lastWorkAt: Date.now() - 1000 }); live(meeting, 'in_meeting');
+    for (const b of simmed) b.simulating = true;
+    for (const b of bots) b.snap();
     const rule = (b) => b !== kept; roamRules.push(rule);
     try {
       let roamed = 0;
-      for (let i = 0; i < 200; i++) { now += 5_000; roamTick(bots, now, Math.random); for (const b of bots) b.update(0.5); roamed += bots.filter((b) => b.exc?.ambient).length; }
+      for (let i = 0; i < 4000; i++) { step(0.05); roamed += bots.filter((b) => b.exc?.ambient).length; }
       expect(roamed).toBeGreaterThan(0);
-      expect(lead.loc).toBe(loungeSeats[lead.index]);
+      for (const b of [grace, linger, meeting, kept, ...simmed]) { expect(b.roaming, b.info.id).toBe(false); expect(b.loc, b.info.id).toBe(b.dest); }
+      expect(grace.loc).toBe(desks.grace.seat);
+      expect(linger.loc).toBe(desks.nora.seat);
       expect(kept.loc).toBe(loungeSeats[kept.index]);
-      for (const b of bots.slice(1, 4)) expect(b.exc?.ambient ?? false).toBe(false);
     } finally { roamRules.splice(roamRules.indexOf(rule), 1); }
+  });
+
+  it('never makes a real move wait behind bots out on ambient trips', () => {
+    const [a, b, c, d] = ['eng-lead', 'sales-audit', 'claire', 'dialer'].map(byId);
+    for (const [k, r] of [a, b, c].entries()) r.startExcursion('wander', { x: -13 + k * 3, z: 6.5, face: 0, sit: false, aisle: 3.2, area: 'ambient' }, 3, false, { ambient: true });
+    for (const r of [a, b, c]) r.update(0.016);
+    expect([a, b, c].every((r) => r.path.length > 0)).toBe(true);
+    live(d, 'reviewing'); d.update(0.016);
+    expect(d.path.at(-1)).toMatchObject({ x: desks.dialer.seat.x, z: desks.dialer.seat.z });
+  });
+
+  it('keeps at most three bots away from their sofa, and never two on one spot', () => {
+    const rand = seeded(7);
+    let most = 0;
+    for (let i = 0; i < 12_000; i++) {
+      step(1 / 20, rand);
+      const away = bots.filter((b) => b.group.visible && b.info.id !== 'grace' && (b.path.length || b.loc !== loungeSeats[b.index]));
+      most = Math.max(most, away.length);
+      const at = bots.filter((b) => b.exc?.ambient && b.exc.arrived && b.exc.kind !== 'stretch');
+      for (const x of at) for (const y of at) if (x !== y) expect(Math.hypot(x.x - y.x, x.z - y.z), `${x.info.id} and ${y.info.id}`).toBeGreaterThan(0.5);
+    }
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(3);
+  });
+
+  it('sends only one bot at a time to the window, however many want to go', () => {
+    const WINDOW = () => 0.75;   // a fixed draw that picks the window activity
+    let seen = 0;
+    for (let i = 0; i < 3000; i++) { step(0.05, WINDOW); const n = bots.filter((b) => b.exc?.kind === 'window').length; seen = Math.max(seen, n); }
+    expect(seen).toBe(1);
+  });
+
+  it('ends a chat, bubble and all, when the friend gets a real status', () => {
+    const [chatter, friend] = ['eng-lead', 'photo'].map(byId);
+    friend.update(0.016);
+    chatter.startExcursion('chat', { x: friend.loc.x, z: friend.loc.z + 1.5, face: Math.PI, sit: false, aisle: 3.2, area: 'lounge', gapZ: friend.loc.z + 1.5 }, 10, false, { ambient: true, partner: friend });
+    for (let i = 0; i < 2000 && !chatter.exc?.arrived; i++) chatter.update(0.05);
+    friend.update(0.016);
+    expect(friend.bubble.visible).toBe(true);
+    live(friend, 'error');
+    for (let i = 0; i < 3; i++) { friend.update(0.016); chatter.update(0.016); }
+    expect(chatter.exc).toBeNull();
+    expect(friend.bubble.visible).toBe(false);
+    expect(chatter.bubble.visible).toBe(false);
   });
 });
