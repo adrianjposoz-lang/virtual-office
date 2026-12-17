@@ -4,12 +4,13 @@ import { TEAM } from './team.js';
 import { buildOffice } from './office.js';
 import { Bot } from './bot.js';
 import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
+import { lineFor, parseFeed, stateOf } from '../shared/status.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const WORKER_FEED = 'https://virtual-office-status.adrianposoz.workers.dev/status.json';   // live pushes from the bots
 const GITHUB_FEED = 'https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json';   // fallback
-const feedUrls = params.get('demo') === '1' ? [] : params.get('feed') ? [params.get('feed')] : [WORKER_FEED, GITHUB_FEED];
+const feedUrls = params.get('demo') === '1' ? [] : [WORKER_FEED, GITHUB_FEED];
 const phone = () => innerWidth < 700;
 
 // ---------- renderer / camera
@@ -38,15 +39,17 @@ office.setNight(false);
 
 // ---------- bots
 const bots = TEAM.map((t, i) => new Bot(t, scene, i)); Bot.all = bots;
-const byKey = {}; for (const b of bots) { byKey[b.info.id.toLowerCase()] = b; byKey[b.info.name.toLowerCase()] = b; byKey[b.info.tag.toLowerCase()] = b; }
+const byId = new Map(bots.map((b) => [b.info.id, b]));
+const ROSTER = TEAM.map((t) => t.id);
 
 // ---------- time helpers (Central Time)
 const fmtCT = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }) + ' CT';
 function afterHours() { const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hour12: false })) % 24; return h < 7 || h >= 22; }
 
-// ---------- feed log (plain text only)
+// ---------- feed log (plain text only, and only wording from the code list)
 const feedEl = $('feedlist');
-function log(bot, text, tag) {
+function log(bot, code, tag) {
+  const text = lineFor(code); if (!text) return;
   const d = document.createElement('div'); d.className = 'e';
   const t = document.createElement('span'); t.style.opacity = '.55'; t.textContent = new Date().toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }) + ' ';
   const n = document.createElement('b'); n.textContent = bot.info.name;
@@ -56,15 +59,12 @@ function log(bot, text, tag) {
 $('feed').querySelector('h4').onclick = () => { feedEl.style.display = feedEl.style.display === 'none' ? 'block' : 'none'; };
 if (phone()) feedEl.style.display = 'none';
 
-// ---------- status handling: only the state and the short line are ever read from a report
-const STATES = ['working', 'idle', 'waiting', 'error', 'done'];
-function setStatus(bot, target, ev, tag, silent) {
-  const state = STATES.includes(ev.state) ? ev.state : 'idle';
-  const s = state === 'done' ? 'idle' : state;
-  const line = String(ev.line == null ? '' : ev.line).slice(0, 90);
-  const changed = target.state !== s || target.line !== line;
-  target.state = s; target.line = line; target.updatedAt = ev.updatedAt || Date.now();
-  if (changed && !silent) log(bot, (state === 'done' ? 'Done. ' : '') + (line || s), tag);
+// ---------- status handling: a status is a code; the shown line is that code's fixed wording
+function setStatus(bot, target, code, tag, silent) {
+  const line = lineFor(code); if (!line) return;
+  const s = stateOf(code), changed = target.state !== s || target.line !== line;
+  target.state = s; target.line = line;
+  if (changed && !silent) log(bot, code, tag);
 }
 
 // ---------- modes: 'demo' (not connected), 'live' (real feed), plus the Simulate Work overlay
@@ -76,27 +76,27 @@ let feedFails = 0, heartbeatAt = null; const seenReport = {};
 async function fetchFeed(base) {
   const url = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
   const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
-  const j = await r.json(); if (!j || !Array.isArray(j.bots)) throw new Error('bad format'); return j;
+  const j = parseFeed(await r.json(), ROSTER); if (!j) throw new Error('bad format'); return j;
 }
 async function pollFeed() {
   let j = null, fromWorker = false;
-  for (const u of feedUrls) { try { j = await fetchFeed(u); fromWorker = u === WORKER_FEED; break; } catch (e) { /* try the next source */ } }
+  for (const u of feedUrls) { try { j = await fetchFeed(u); fromWorker = u === WORKER_FEED; break; } catch { /* try the next source */ } }
   if (!j) { feedFails++; return; }
   feedFails = 0;
   const wasDemo = feedMode === 'demo';
   feedMode = 'live';
-  heartbeatAt = Date.parse(j.updatedAt) || heartbeatAt || Date.now();
-  feedUpdatedAt = Date.parse(j.lastReportAt) || Date.parse(j.updatedAt) || feedUpdatedAt || Date.now();   // time of the latest report
+  heartbeatAt = j.updatedAt || heartbeatAt || Date.now();
+  feedUpdatedAt = j.lastReportAt || j.updatedAt || feedUpdatedAt || Date.now();   // time of the latest report
   const seen = new Set(), handoffs = [];
   for (const e of j.bots) {
-    const b = byKey[String(e.id || '').toLowerCase()] || byKey[String(e.name || '').toLowerCase()]; if (!b) continue; seen.add(b);
-    setStatus(b, b.live, { state: e.state, line: e.line, updatedAt: feedUpdatedAt }, null, firstLive);
-    // hand-offs are only drawn for the validated push feed, and only for new reports
-    const at = Date.parse(e.updatedAt) || 0, to = fromWorker && e.handoffTo ? byKey[String(e.handoffTo).toLowerCase()] : null;
+    const b = byId.get(e.bot); seen.add(b);
+    setStatus(b, b.live, e.code, null, firstLive);
+    // hand-offs are only drawn for the push feed, and only for new reports
+    const at = e.updatedAt || 0, to = fromWorker && e.handoffTo ? byId.get(e.handoffTo) : null;
     if (to && to !== b && at > (seenReport[b.info.id] || 0) && !firstLive && wasDemo === false) handoffs.push([b, to]);
     if (at) seenReport[b.info.id] = at;
   }
-  for (const b of bots) if (!seen.has(b) && firstLive) setStatus(b, b.live, { state: 'idle', line: 'No report yet' }, null, true);
+  for (const b of bots) if (!seen.has(b) && firstLive) setStatus(b, b.live, 'no_report', null, true);
   applyMode();
   if (firstLive || wasDemo) { for (const b of bots) b.snap(); firstLive = false; }
   else for (const [from, to] of handoffs) if (!from.busy && from.atDesk && !to.simulating) from.startExcursion('handoff', desks[to.info.id].stand, 2.4, true);
@@ -105,40 +105,40 @@ async function pollFeed() {
 if (feedUrls.length) { pollFeed(); setInterval(pollFeed, 60000); }
 
 // ---------- demo / Simulate Work: mostly seated and typing, now and then someone gets up for a short trip
-const WORK = ['Reviewing a loan file', 'Drafting a short summary', 'Checking lender conditions', 'Running tests', 'Updating the pipeline', 'Preparing a draft for approval', 'Syncing the calendar', 'Cleaning up notes'];
+const WORK = ['reviewing', 'drafting', 'messaging', 'researching', 'testing', 'updating_records', 'scheduling', 'auditing'];
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const IDLE_AT_START = [3, 8, 13, 18];           // these sit on the lounge sofas in the demo view
 let nextAmbient = 0;
 function seedDemo() {
-  bots.forEach((b, i) => { const idle = IDLE_AT_START.includes(i); setStatus(b, b.sim, { state: idle ? 'idle' : 'working', line: idle ? 'Resting' : pick(WORK) }, null, true); b.sim.revertAt = 0; b.snap(); });
+  bots.forEach((b, i) => { const idle = IDLE_AT_START.includes(i); setStatus(b, b.sim, idle ? 'idle' : pick(WORK), null, true); b.sim.revertAt = 0; b.snap(); });
 }
 const seated = (b) => b.sim.state === 'working' && !b.busy && b.atDesk;
 function ambientTick() {
   if (!(feedMode === 'demo' || sim.on)) return;
   const now = Date.now(), fast = sim.on;
-  for (const b of bots) if (b.sim.revertAt && now >= b.sim.revertAt) { b.sim.revertAt = 0; setStatus(b, b.sim, { state: 'working', line: b.sim.state === 'waiting' ? 'Got the OK, continuing' : 'Retrying' }, 'demo'); }
+  for (const b of bots) if (b.sim.revertAt && now >= b.sim.revertAt) { b.sim.revertAt = 0; setStatus(b, b.sim, pick(WORK), 'demo'); }
   if (now < nextAmbient) return;
   const away = bots.filter((b) => b.busy || b.sim.state === 'waiting').length;
   if (away >= (fast ? 3 : 2)) return;
   nextAmbient = now + (fast ? 2200 + Math.random() * 2500 : 5500 + Math.random() * 6000);
   const ready = bots.filter(seated); if (ready.length < 4) return;
   const b = pick(ready), r = Math.random();
-  if (r < 0.28) { const others = ready.filter((o) => o !== b); const o = pick(others); b.startExcursion('handoff', desks[o.info.id].stand, 2.4, true); log(b, 'Handing work to ' + o.info.name, 'demo'); }
-  else if (r < 0.46) { b.startExcursion('coffee', breakSlots[b.index % breakSlots.length], 5, false); log(b, 'Grabbing a coffee', 'demo'); }
-  else if (r < 0.58) { b.startExcursion('lounge', loungeSeats[b.index], 9, false); log(b, 'Taking a short break', 'demo'); }
-  else if (r < 0.68) { b.startExcursion('research', researchSlots[b.index % researchSlots.length], 5, false); log(b, 'Checking the research screens', 'demo'); }
-  else if (r < 0.8) { setStatus(b, b.sim, { state: 'waiting', line: 'Needs your OK before sending' }, 'demo'); b.sim.revertAt = now + 14000; }
-  else if (r < 0.88) { setStatus(b, b.sim, { state: 'error', line: 'A connector lost its login' }, 'demo'); b.sim.revertAt = now + 10000; }
+  if (r < 0.28) { const others = ready.filter((o) => o !== b); const o = pick(others); b.startExcursion('handoff', desks[o.info.id].stand, 2.4, true); log(b, 'handing_off', 'demo'); }
+  else if (r < 0.46) { b.startExcursion('coffee', breakSlots[b.index % breakSlots.length], 5, false); log(b, 'demo_coffee', 'demo'); }
+  else if (r < 0.58) { b.startExcursion('lounge', loungeSeats[b.index], 9, false); log(b, 'demo_break', 'demo'); }
+  else if (r < 0.68) { b.startExcursion('research', researchSlots[b.index % researchSlots.length], 5, false); log(b, 'demo_research', 'demo'); }
+  else if (r < 0.8) { setStatus(b, b.sim, 'waiting_approval', 'demo'); b.sim.revertAt = now + 14000; }
+  else if (r < 0.88) { setStatus(b, b.sim, 'error_login', 'demo'); b.sim.revertAt = now + 10000; }
   else {   // swap: someone heads to the lounge sofas for the day, or a rested one comes back to work
     const idleBots = bots.filter((o) => o.sim.state === 'idle' && !o.busy);
-    if (idleBots.length >= 4) { const w = pick(idleBots); setStatus(w, w.sim, { state: 'working', line: pick(WORK) }, 'demo'); }
-    else setStatus(b, b.sim, { state: 'idle', line: 'Done for now' }, 'demo');
+    if (idleBots.length >= 4) { const w = pick(idleBots); setStatus(w, w.sim, pick(WORK), 'demo'); }
+    else setStatus(b, b.sim, 'done', 'demo');
   }
 }
 setInterval(ambientTick, 1000);
 applyMode(); seedDemo();
 
-function startSim() { sim.on = true; applyMode(); nextAmbient = 0; $('sim').style.display = 'block'; $('bSim').textContent = 'Stop Simulation'; $('bSim').classList.add('on'); for (const b of bots) if (feedMode === 'live') { b.sim = { state: 'idle', line: 'Resting', updatedAt: null }; } if (feedMode === 'live') { seedDemo(); } updateNote(); }
+function startSim() { sim.on = true; applyMode(); nextAmbient = 0; $('sim').style.display = 'block'; $('bSim').textContent = 'Stop Simulation'; $('bSim').classList.add('on'); if (feedMode === 'live') seedDemo(); updateNote(); }
 function stopSim() { sim.on = false; applyMode(); for (const b of bots) { b.exc = null; b.envelope.visible = false; if (feedMode === 'live') b.snap(); } $('sim').style.display = 'none'; $('bSim').textContent = 'Simulate Work'; $('bSim').classList.remove('on'); updateNote(); }
 $('bSim').onclick = () => (sim.on ? stopSim() : startSim());
 
@@ -159,7 +159,7 @@ $('bLock').onclick = () => { controls.enabled = !controls.enabled; $('bLock').te
 
 // ---------- name tags + hover card
 const tagLayer = $('tags');
-const SHORT = { 'Eng Lead': 'Eng', 'Audit Eng': 'Audit', 'dr eggbot': 'eggbot', 'GHL Audit': 'GHL', 'Marketing': 'Mktg', 'Ad Watch': 'Ads', 'Campaign': 'Camp', 'Listings': 'List', 'Cloud PC': 'CloudPC', 'Track Rec': 'Track' };
+const SHORT = { 'Eng Lead': 'Eng', 'Audit Eng': 'Audit', 'dr eggbot': 'eggbot', 'Sales Audit': 'Sales', 'Marketing': 'Mktg', 'Ad Watch': 'Ads', 'Campaign': 'Camp', 'Listings': 'List', 'PC Help': 'PC', 'Track Rec': 'Track' };
 for (const b of bots) { const d = document.createElement('div'); d.className = 'tag'; d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag; tagLayer.appendChild(d); b.tag = d; }
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 const ago = (ms) => { if (!ms) return 'no report yet'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m + ' min ago'; };
@@ -208,6 +208,6 @@ function frame() {
   controls.update(); renderer.render(scene, camera); requestAnimationFrame(frame);
 }
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
-window.__office = { bots, startSim, stopSim, poll: pollFeed, mode: () => feedMode, errors: [] };
+if (import.meta.env.DEV) /** @type {any} */ (window).__office = { bots, startSim, stopSim, poll: pollFeed, mode: () => feedMode };
 updateNote(); frame();
 if (params.get('simulate') === '1') startSim();

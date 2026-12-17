@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { desks, loungeSeats, benchSeats, route, AISLE_N, AISLE_S } from './layout.js';
+import { lineFor } from '../shared/status.js';
 
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, metalness: 0, ...o });
 const SPEED = 3.0;
@@ -16,9 +17,10 @@ const TEX = {};
 export class Bot {
   constructor(info, scene, index) {
     this.info = info; this.index = index;
-    this.live = { state: 'idle', line: 'No report yet', updatedAt: null };
-    this.sim = { state: 'idle', line: 'Resting', updatedAt: null };
+    this.live = { state: 'idle', line: lineFor('no_report') };
+    this.sim = { state: 'idle', line: lineFor('idle'), revertAt: 0 };
     this.simulating = false;
+    /** @type {HTMLDivElement | null} */ this.tag = null;
     this.path = []; this.loc = null; this.dest = null; this.exc = null; this.moving = false; this.sitting = false; this.v = 0;
     this.benchSeat = null; this.state = undefined;
     this.build(scene);
@@ -110,7 +112,7 @@ export class Bot {
     if (this.exc) return this.exc.loc;
     const s = this.status.state, d = desks[this.info.id];
     if (s === 'working' || s === 'error') return d.seat;
-    if (s === 'waiting') { if (!this.benchSeat) this.benchSeat = Bot.claimBench(this); return this.benchSeat; }
+    if (s === 'waiting') { if (!this.benchSeat) this.benchSeat = Bot.claimBench(); return this.benchSeat; }
     return loungeSeats[this.index];
   }
   static claimBench() { const used = new Set(Bot.all.map((b) => b.benchSeat).filter(Boolean)); return benchSeats.find((s) => !used.has(s)) || benchSeats[0]; }
@@ -122,7 +124,7 @@ export class Bot {
 
   goTo(P) {
     let from = { x: this.x, z: this.z, aisle: this.loc?.aisle ?? AISLE_S, area: this.loc?.area ?? 'lounge', gapZ: this.loc?.gapZ };
-    if (this.path.length) from = { x: this.x, z: this.z, area: 'free', aisle: Math.abs(this.z - AISLE_N) < Math.abs(this.z - AISLE_S) ? AISLE_N : AISLE_S };
+    if (this.path.length) from = { x: this.x, z: this.z, area: 'free', gapZ: undefined, aisle: Math.abs(this.z - AISLE_N) < Math.abs(this.z - AISLE_S) ? AISLE_N : AISLE_S };
     this.path = route(from, P).map(([x, z]) => new THREE.Vector3(x, 0, z));
     this.dest = P; this.sitting = false; this.arrivedFace = undefined;
   }
