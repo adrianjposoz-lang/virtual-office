@@ -180,7 +180,7 @@ for (const b of bots) {
   const d = document.createElement('div'); d.className = 'tag'; d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag;
   const pr = document.createElement('div'); pr.style.cssText = 'display:none;font-size:.9em;text-align:center;opacity:.9'; d.appendChild(pr);
   tagLayer.appendChild(d); b.tag = d; b.tagPr = pr;
-  b.tagLift = b.info.cloud && Math.round(desks[b.info.id].desk.x / 2.4) % 2 ? 26 : 0;   // neighbouring labelled cloud tags sit at two heights
+  b.tagLift = b.info.cloud ? [0, -30, -60][(desks[b.info.id].col ?? 0) % 3] : 0;   // neighbouring labelled cloud tags sit at three heights
 }
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 const ago = (ms) => { if (!ms) return 'no report yet'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m + ' min ago'; };

@@ -13,7 +13,7 @@ const WRAP_DZ = 3.4;           // a wrapped department's second desk row sits th
 
 /** @type {Record<string, { x: number, z: number, w: number, d: number, labelZ: number, wallLabel?: boolean }>} */
 export const ZONES = {};   // dept -> carpet rectangle
-/** @type {Record<string, { desk: { x: number, z: number }, seat: any, stand: any }>} */
+/** @type {Record<string, { col?: number, desk: { x: number, z: number }, seat: any, stand: any }>} */
 export const desks = {};   // botId -> { desk, seat, stand }
 (function build() {
   /** @type {Record<string, number>} */ const counts = {};
@@ -34,7 +34,7 @@ export const desks = {};   // botId -> { desk, seat, stand }
     ZONES[b.dept] = wrapped
       ? { x: dep.cx, z: baseZ + (WRAP_DZ - 3.5) / 2, w: n * 2.4 + 1.4, d: WRAP_DZ + 5.3, labelZ: baseZ - 3.6, wallLabel: true }
       : { x: dep.cx, z: baseZ - 1.0, w: n * 2.4 + 1.4, d: 6.4, labelZ: baseZ + 1.5 };
-    desks[b.id] = { desk: { x, z: deskZ },
+    desks[b.id] = { col, desk: { x, z: deskZ },
       seat:  { x, z: deskZ - 1.9, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: row1 ? 'row1' : 'row2', via: row1 ? [[x + 1.2, deskZ - 1.9]] : null },
       stand: { x: x + 1.2, z: deskZ, face: FACE.west, sit: false, aisle: AISLE_N, area: 'stand' } };
   }
