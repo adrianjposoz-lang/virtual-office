@@ -21,7 +21,7 @@ export class Bot {
     this.live = { state: 'idle', line: lineFor('no_report'), code: 'no_report', pr: null, lastWorkAt: null };
     this.sim = { state: 'idle', line: lineFor('idle'), code: 'idle', revertAt: 0 };
     this.simulating = false;
-    /** @type {HTMLDivElement | null} */ this.tag = null; this.tagBase = info.tag;
+    /** @type {HTMLDivElement | null} */ this.tag = null; /** @type {HTMLDivElement | null} */ this.tagPr = null; this.tagLift = 0;
     this.path = []; this.loc = null; this.dest = null; this.exc = null; this.moving = false; this.sitting = false; this.v = 0;
     this.meetingSeat = null; this.waitSince = 0; this.state = undefined;
     this.build(scene);
@@ -119,14 +119,14 @@ export class Bot {
     if (this.exc) return this.exc.loc;
     switch (this.spot) {
       case 'desk': return desks[this.info.id].seat;
-      case 'door': return doorQueue[Math.min(Bot.queueRank(this), doorQueue.length - 1)];
-      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat'));
+      case 'door': return doorQueue[Bot.queueRank(this)] ?? desks[this.info.id].seat;
+      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat')) ?? desks[this.info.id].seat;
       case 'hidden': return null;
       default: return loungeSeats[this.index];
     }
   }
   /** @param {any[]} seats @param {'meetingSeat'} key */
-  static claim(seats, key) { const used = new Set(Bot.all.map((b) => b[key]).filter(Boolean)); return seats.find((s) => !used.has(s)) || seats[0]; }
+  static claim(seats, key) { const used = new Set(Bot.all.map((b) => b[key]).filter(Boolean)); return seats.find((s) => !used.has(s)) ?? null; }
   /** Place in the knock queue: first come, first at the door. */
   static queueRank(bot) { return Bot.all.filter((b) => b.spot === 'door').sort((a, b) => a.waitSince - b.waitSince || a.index - b.index).indexOf(bot); }
   static walkers() { return Bot.all.filter((b) => b.path.length > 0).length; }
@@ -136,8 +136,8 @@ export class Bot {
   get busy() { return !!this.exc || this.path.length > 0; }
 
   goTo(P) {
-    let from = { x: this.x, z: this.z, aisle: this.loc?.aisle ?? AISLE_S, area: this.loc?.area ?? 'lounge', gapZ: this.loc?.gapZ };
-    if (this.path.length) from = { x: this.x, z: this.z, area: 'free', gapZ: undefined, aisle: Math.abs(this.z - AISLE_N) < Math.abs(this.z - AISLE_S) ? AISLE_N : AISLE_S };
+    let from = { x: this.x, z: this.z, aisle: this.loc?.aisle ?? AISLE_S, area: this.loc?.area ?? 'lounge', gapZ: this.loc?.gapZ, via: this.loc?.via };
+    if (this.path.length) from = { x: this.x, z: this.z, area: 'free', gapZ: undefined, via: undefined, aisle: Math.abs(this.z - AISLE_N) < Math.abs(this.z - AISLE_S) ? AISLE_N : AISLE_S };
     this.path = route(from, P).map(([x, z]) => new THREE.Vector3(x, 0, z));
     this.dest = P; this.sitting = false; this.arrivedFace = undefined;
   }

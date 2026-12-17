@@ -13,15 +13,16 @@ function canvasTex(w, h, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return { canvas: c, ctx, tex: t };
 }
-function floorLabel(scene, text, x, z, w, size, alpha) {
+function floorLabel(scene, text, x, z, w, size, alpha, wall) {
   const t = canvasTex(1024, 256, (ctx, W, H) => {
-    ctx.fillStyle = 'rgba(255,255,255,' + (alpha || 0.42) + ')'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = wall ? wall.color : 'rgba(255,255,255,' + (alpha || 0.42) + ')'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     let px = 170; ctx.font = '700 ' + px + 'px system-ui, sans-serif';
     const tw = ctx.measureText(text).width; if (tw > W * 0.94) { px = Math.floor(px * W * 0.94 / tw); ctx.font = '700 ' + px + 'px system-ui, sans-serif'; }
     ctx.fillText(text, W / 2, H / 2);
   });
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4), new THREE.MeshBasicMaterial({ map: t.tex, transparent: true, depthWrite: false }));
-  m.rotation.x = -Math.PI / 2; m.position.set(x, 0.05, z); scene.add(m);
+  if (wall) m.position.set(x, wall.y, z); else { m.rotation.x = -Math.PI / 2; m.position.set(x, 0.05, z); }
+  scene.add(m);
 }
 
 export function buildOffice(scene) {
@@ -37,7 +38,8 @@ export function buildOffice(scene) {
   for (const [key, d] of Object.entries(DEPARTMENTS)) {
     const z = ZONES[key]; if (!z) continue;
     box(scene, z.w, 0.04, z.d, d.color, z.x, 0.02, z.z).castShadow = false;
-    floorLabel(scene, d.name, z.x, z.labelZ, Math.min(z.w - 1.4, 7.5), 120);
+    if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, 1, { y: 3.0, color: d.color });
+    else floorLabel(scene, d.name, z.x, z.labelZ, Math.min(z.w - 1.4, 7.5), 120);
   }
 
   // ---- desks, chairs, monitors

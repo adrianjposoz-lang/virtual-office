@@ -176,7 +176,12 @@ $('bLock').onclick = () => { controls.enabled = !controls.enabled; $('bLock').te
 // ---------- name tags + hover card
 const tagLayer = $('tags');
 const SHORT = { 'Eng Lead': 'Eng', 'Audit Eng': 'Audit', 'dr eggbot': 'eggbot', 'Sales Audit': 'Sales', 'Marketing': 'Mktg', 'Ad Watch': 'Ads', 'Campaign': 'Camp', 'Listings': 'List', 'PC Help': 'PC', 'Track Rec': 'Track' };
-for (const b of bots) { const d = document.createElement('div'); d.className = 'tag'; b.tagBase = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag; d.textContent = b.tagBase; tagLayer.appendChild(d); b.tag = d; }
+for (const b of bots) {
+  const d = document.createElement('div'); d.className = 'tag'; d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag;
+  const pr = document.createElement('div'); pr.style.cssText = 'display:none;font-size:.9em;text-align:center;opacity:.9'; d.appendChild(pr);
+  tagLayer.appendChild(d); b.tag = d; b.tagPr = pr;
+  b.tagLift = b.info.cloud && Math.round(desks[b.info.id].desk.x / 2.4) % 2 ? 26 : 0;   // neighbouring labelled cloud tags sit at two heights
+}
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 const ago = (ms) => { if (!ms) return 'no report yet'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m + ' min ago'; };
 function showCard(b, x, y) {
@@ -207,8 +212,8 @@ function frame() {
     b.update(dt); if (b.group.visible) counts[b.status.state] = (counts[b.status.state] || 0) + 1;
     office.monitors[b.info.id].emissiveIntensity = b.typing ? 1.1 : 0;
     v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1 && b.group.visible;
-    const label = b.status.pr ? b.tagBase + ' \u00b7 ' + b.status.pr : b.tagBase; if (b.tag.textContent !== label) b.tag.textContent = label;
-    b.tag.style.display = vis ? 'block' : 'none'; b.tag.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; b.tag.style.top = (-v.y * 0.5 + 0.5) * innerHeight + 'px';
+    const pr = b.status.pr || ''; if (b.tagPr.textContent !== pr) { b.tagPr.textContent = pr; b.tagPr.style.display = pr ? 'block' : 'none'; }
+    b.tag.style.display = vis ? 'block' : 'none'; b.tag.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; b.tag.style.top = (-v.y * 0.5 + 0.5) * innerHeight - (pr ? b.tagLift : 0) + 'px';
   }
   noteT += dt;
   if (noteT > 1) {

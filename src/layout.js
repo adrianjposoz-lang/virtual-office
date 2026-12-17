@@ -9,9 +9,9 @@ export const AISLE_S = 3.2;    // walkway south of the second row of desks
 export const LEAD_BOX = { x0: -27.5, x1: -18, z0: -16.5, z1: -7 };
 export const DOOR = { x: -21, zIn: -8, zOut: AISLE_N };
 export const FACE = { north: Math.PI, east: Math.PI / 2, west: -Math.PI / 2, south: 0 };
-const WRAP_DZ = 3.4;           // a wrapped department's second desk row sits this far south of its first
+const WRAP_DZ = 3.4;           // a wrapped department's second desk row sits this far south of its first; its name goes on the north wall
 
-/** @type {Record<string, { x: number, z: number, w: number, d: number, labelZ: number }>} */
+/** @type {Record<string, { x: number, z: number, w: number, d: number, labelZ: number, wallLabel?: boolean }>} */
 export const ZONES = {};   // dept -> carpet rectangle
 /** @type {Record<string, { desk: { x: number, z: number }, seat: any, stand: any }>} */
 export const desks = {};   // botId -> { desk, seat, stand }
@@ -24,7 +24,7 @@ export const desks = {};   // botId -> { desk, seat, stand }
     if (b.dept === 'lead') {
       ZONES.lead = { x: (LEAD_BOX.x0 + LEAD_BOX.x1) / 2, z: (LEAD_BOX.z0 + LEAD_BOX.z1) / 2, w: 9, d: 9, labelZ: (LEAD_BOX.z0 + LEAD_BOX.z1) / 2 + 3.2 };
       desks[b.id] = { desk: { x: -24, z: -13.6 },
-        seat:  { x: -24, z: -15.5, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'lead', via: [-21.8, -15.5] },
+        seat:  { x: -24, z: -15.5, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'lead', via: [[-21.8, -15.5]] },
         stand: { x: -21.8, z: -13.6, face: FACE.west, sit: false, aisle: AISLE_N, area: 'lead' } };
       continue;
     }
@@ -32,10 +32,10 @@ export const desks = {};   // botId -> { desk, seat, stand }
     const col = i % cols, x = dep.cx + 2.4 * (col - (n - 1) / 2);
     const row1 = dep.row === 1, baseZ = row1 ? -11 : -1, deskZ = baseZ + (i >= cols ? WRAP_DZ : 0);
     ZONES[b.dept] = wrapped
-      ? { x: dep.cx, z: baseZ + (WRAP_DZ - 3.5) / 2, w: n * 2.4 + 1.4, d: WRAP_DZ + 5.3, labelZ: baseZ - 3.6 }
+      ? { x: dep.cx, z: baseZ + (WRAP_DZ - 3.5) / 2, w: n * 2.4 + 1.4, d: WRAP_DZ + 5.3, labelZ: baseZ - 3.6, wallLabel: true }
       : { x: dep.cx, z: baseZ - 1.0, w: n * 2.4 + 1.4, d: 6.4, labelZ: baseZ + 1.5 };
     desks[b.id] = { desk: { x, z: deskZ },
-      seat:  { x, z: deskZ - 1.9, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: row1 ? 'row1' : 'row2', via: row1 ? [x + 1.2, deskZ - 1.9] : null },
+      seat:  { x, z: deskZ - 1.9, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: row1 ? 'row1' : 'row2', via: row1 ? [[x + 1.2, deskZ - 1.9]] : null },
       stand: { x: x + 1.2, z: deskZ, face: FACE.west, sit: false, aisle: AISLE_N, area: 'stand' } };
   }
 })();
@@ -49,17 +49,18 @@ const slots = [];
 for (const s of SOFAS) for (let j = 0; j < 3; j++) slots.push({ x: s.cx + (j - 1) * 1.35, z: s.z, face: FACE.south, sit: true, drop: 0.42, aisle: AISLE_S, gapZ: s.z - 1.5, area: 'lounge' });
 export const loungeSeats = TEAM.map((_, i) => slots[(i * 5) % slots.length]);
 
-// Meeting room (north-east): a long table with four chairs on each side; the north side is reached around the east end
+// Meeting room (north-east): a long table with four chairs on each side; the north side is reached around the east end, behind the chairs
 export const MEETING = { x: 19.5, z: -11, w: 10, d: 8, table: { w: 8, d: 1.6 } };
 /** @type {any[]} */
 export const meetingSeats = [];
 for (const x of [16.5, 18.5, 20.5, 22.5]) {
-  meetingSeats.push({ x, z: -12.3, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [24.3, -12.3] });
+  meetingSeats.push({ x, z: -12.3, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [[24.3, -13.3], [x, -13.3]] });
   meetingSeats.push({ x, z: -9.7, face: FACE.north, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: null });
 }
 
-// Knock queue outside the lead's door: the first spot is at the door (that bot knocks), the rest line up along the glass
-export const doorQueue = [[-21, -6.5], [-22.4, -6.5], [-19.6, -6.5], [-23.8, -6.5], [-25.2, -6.5], [-26.6, -6.5], [-22.4, -5.1], [-23.8, -5.1], [-25.2, -5.1], [-26.6, -5.1]]
+// Knock queue at the lead's door: the first bot knocks on the glass beside the doorway (clear of the way in),
+// the rest wait south of the walkway in two staggered rows so nobody walks through anybody. Overflow waits at its desk.
+export const doorQueue = [[-19.6, -6.6], [-22.5, -5.1], [-24, -5.1], [-25.5, -5.1], [-27, -5.1], [-23.25, -3.6], [-24.75, -3.6], [-26.25, -3.6]]
   .map(([x, z], i) => ({ x, z, face: FACE.north, sit: false, aisle: AISLE_N, area: 'door', knock: i === 0 }));
 
 // Coffee machine spots (break room) and research-screen spots
@@ -92,14 +93,15 @@ export function placeFor(info, status, now) {
 export function route(A, B) {
   const pts = [];
   if (A.area === B.area && !['lounge', 'stand', 'free'].includes(A.area)) { pts.push([B.x, B.z]); return pts; }
-  if (A.area === 'lead') { if (A.via) pts.push(A.via); pts.push([DOOR.x, DOOR.zIn], [DOOR.x, AISLE_N]); }
+  const out = A.via ? [...A.via].reverse() : [];
+  if (A.area === 'lead') pts.push(...out, [DOOR.x, DOOR.zIn], [DOOR.x, AISLE_N]);
   else if (A.area === 'lounge') pts.push([A.x, A.gapZ], [CORRIDOR_X, A.gapZ], [CORRIDOR_X, AISLE_S]);
-  else { if (A.via) pts.push(A.via); pts.push([A.via ? A.via[0] : A.x, A.aisle]); }
+  else pts.push(...out, [A.via ? A.via[0][0] : A.x, A.aisle]);
   const same = A.aisle === B.aisle && A.area !== 'lounge' && B.area !== 'lounge';
   if (!same) pts.push([CORRIDOR_X, A.aisle], [CORRIDOR_X, B.aisle]);
-  if (B.area === 'lead') { pts.push([DOOR.x, AISLE_N], [DOOR.x, DOOR.zIn]); if (B.via) pts.push([B.via[0], DOOR.zIn], B.via); }
+  if (B.area === 'lead') { pts.push([DOOR.x, AISLE_N], [DOOR.x, DOOR.zIn]); if (B.via) pts.push([B.via[0][0], DOOR.zIn], ...B.via); }
   else if (B.area === 'lounge') pts.push([CORRIDOR_X, B.gapZ], [B.x, B.gapZ]);
-  else { pts.push([B.via ? B.via[0] : B.x, B.aisle]); if (B.via) pts.push(B.via); }
+  else pts.push([B.via ? B.via[0][0] : B.x, B.aisle], ...(B.via ?? []));
   pts.push([B.x, B.z]);
   return pts;
 }

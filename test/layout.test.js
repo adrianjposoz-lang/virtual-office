@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LINGER_MS, MEETING, ZONES, desks, doorQueue, meetingSeats, placeFor } from '../src/layout.js';
+import { LINGER_MS, MEETING, ZONES, desks, doorQueue, loungeSeats, meetingSeats, placeFor, route } from '../src/layout.js';
 import { POLL_MS, pollDelay } from '../src/poll.js';
 import { TEAM } from '../src/team.js';
 
@@ -48,6 +48,47 @@ describe('Engineering with cloud slots', () => {
     for (const code of ['idle', 'done', 'quiet', 'no_report']) expect(placeFor(info('cloud-3'), { code }, NOW)).toBe('hidden');
     expect(placeFor(info('cloud-3'), { code: 'building' }, NOW)).toBe('desk');
     expect(placeFor(info('cloud-3'), { code: 'waiting_review' }, NOW)).toBe('door');
+  });
+});
+
+describe('walking routes', () => {
+  const BODY = 0.3;
+  const chairs = [...TEAM.map((b) => ({ id: b.id, x: desks[b.id].seat.x, z: desks[b.id].seat.z - 0.05, w: 0.8, d: 0.9 })), ...meetingSeats.map((s, i) => ({ id: 'meeting chair ' + i, x: s.x, z: s.z + (s.face === 0 ? -0.05 : 0.05), w: 0.8, d: 0.9 }))];
+  const obstacles = [...TEAM.map((b) => ({ id: b.id, x: desks[b.id].desk.x, z: desks[b.id].desk.z, w: b.dept === 'lead' ? 3 : 1.6, d: 1 })), ...chairs, { id: 'meeting table', x: MEETING.x, z: MEETING.z, ...MEETING.table }];
+  /** @param {any} A @param {any} B @param {string[]} own */
+  function clashes(A, B, own) {
+    const pts = [[A.x, A.z], ...route(A, B)], hits = new Set();
+    for (let k = 1; k < pts.length; k++) {
+      const [x0, z0] = pts[k - 1], [x1, z1] = pts[k], n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.05);
+      for (let t = 0; t <= n; t++) {
+        const p = { x: x0 + (x1 - x0) * t / n, z: z0 + (z1 - z0) * t / n };
+        for (const o of obstacles) if (!own.includes(o.id) && Math.abs(p.x - o.x) < o.w / 2 + BODY && Math.abs(p.z - o.z) < o.d / 2 + BODY) hits.add(o.id);
+      }
+    }
+    return [...hits];
+  }
+
+  it('takes every desk bot to the lounge and back without crossing another desk, chair or the meeting table', () => {
+    for (const b of TEAM.filter((t) => t.dept !== 'lead')) {
+      expect(clashes(desks[b.id].seat, loungeSeats[0], [b.id]), b.id + ' out').toEqual([]);
+      expect(clashes(loungeSeats[0], desks[b.id].seat, [b.id]), b.id + ' in').toEqual([]);
+    }
+  });
+
+  it('takes Engineering bots to the knock queue and every meeting chair without crossing anything', () => {
+    for (const b of TEAM.filter((t) => t.dept === 'eng')) {
+      for (const q of doorQueue) expect(clashes(desks[b.id].seat, q, [b.id]), b.id + ' to queue').toEqual([]);
+      meetingSeats.forEach((s, i) => {
+        expect(clashes(desks[b.id].seat, s, [b.id, 'meeting chair ' + i]), b.id + ' to meeting chair ' + i).toEqual([]);
+        expect(clashes(s, desks[b.id].seat, [b.id, 'meeting chair ' + i]), b.id + ' from meeting chair ' + i).toEqual([]);
+      });
+    }
+  });
+
+  it('keeps the knocker off the way into the Lead Office', () => {
+    const knocker = /** @type {any} */ (doorQueue[0]);
+    const path = route(desks['eng-lead'].stand, desks.grace.stand);
+    for (const [x, z] of path) expect(Math.hypot(x - knocker.x, z - knocker.z)).toBeGreaterThan(0.72);
   });
 });
 
