@@ -4,7 +4,8 @@ import { TEAM } from './team.js';
 import { buildOffice } from './office.js';
 import { Bot } from './bot.js';
 import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
-import { lineFor, parseFeed, stateOf } from '../shared/status.js';
+import { lineFor, stateOf } from '../shared/status.js';
+import { loadFeed } from './feed.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -76,12 +77,12 @@ let feedFails = 0, heartbeatAt = null; const seenReport = {};
 async function fetchFeed(base) {
   const url = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
   const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
-  const j = parseFeed(await r.json(), ROSTER, Date.now()); if (!j) throw new Error('bad format'); return j;
+  return r.json();
 }
 async function pollFeed() {
-  let j = null, fromWorker = false;
-  for (const u of feedUrls) { try { j = await fetchFeed(u); fromWorker = u === WORKER_FEED; break; } catch { /* try the next source */ } }
-  if (!j) { feedFails++; return; }
+  const loaded = await loadFeed(feedUrls, ROSTER, Date.now(), fetchFeed);
+  if (!loaded) { feedFails++; return; }
+  const j = loaded.feed, fromWorker = loaded.url === WORKER_FEED;
   feedFails = 0;
   const wasDemo = feedMode === 'demo';
   feedMode = 'live';
