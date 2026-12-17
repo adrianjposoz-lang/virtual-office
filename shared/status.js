@@ -79,18 +79,20 @@ export function effectiveCode(code, updatedAt, now) {
 /**
  * The page's gate: keep only entries for known bots with a known code, and only the fields the page uses.
  * A feed whose entries are all unrecognised (an old or foreign format) counts as no feed, so the page falls back.
- * @param {unknown} feed @param {ReadonlyArray<string>} bots
+ * Stale entries expire here too, so the status-branch fallback ages like the Worker feed.
+ * @param {unknown} feed @param {ReadonlyArray<string>} bots @param {number} now
  * @returns {{ updatedAt: number | null, lastReportAt: number | null, bots: Array<{ bot: string, code: string, handoffTo: string | null, updatedAt: number | null }> } | null}
  */
-export function parseFeed(feed, bots) {
+export function parseFeed(feed, bots, now) {
   if (!isObject(feed) || !Array.isArray(feed.bots)) return null;
   const time = (/** @type {unknown} */ v) => (isTime(v) ? Date.parse(/** @type {string} */ (v)) : null);
   const out = [], seen = new Set();
   for (const e of feed.bots.slice(0, 200)) {
     if (!isObject(e) || typeof e.bot !== 'string' || !bots.includes(e.bot) || seen.has(e.bot) || !isCode(e.code, ['bot', 'system'])) continue;
     seen.add(e.bot);
-    const to = typeof e.handoffTo === 'string' && bots.includes(e.handoffTo) && e.handoffTo !== e.bot ? e.handoffTo : null;
-    out.push({ bot: e.bot, code: /** @type {string} */ (e.code), handoffTo: to, updatedAt: time(e.updatedAt) });
+    const updatedAt = time(e.updatedAt), code = updatedAt === null ? /** @type {string} */ (e.code) : effectiveCode(/** @type {string} */ (e.code), updatedAt, now);
+    const to = code === e.code && typeof e.handoffTo === 'string' && bots.includes(e.handoffTo) && e.handoffTo !== e.bot ? e.handoffTo : null;
+    out.push({ bot: e.bot, code, handoffTo: to, updatedAt });
   }
   if (feed.bots.length > 0 && out.length === 0) return null;
   return { updatedAt: time(feed.updatedAt), lastReportAt: time(feed.lastReportAt), bots: out };

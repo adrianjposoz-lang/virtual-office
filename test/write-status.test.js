@@ -31,12 +31,25 @@ describe('scripts/write-status.mjs', () => {
 });
 
 describe('scripts/check-status.mjs', () => {
+  it('fails a file that hides text in duplicate keys or anything write-status.mjs would not write', () => {
+    const file = join(tmp(), 'status.json');
+    for (const raw of [
+      '{"updatedAt":"2026-12-17T15:00:00Z","bots":[{"bot":"Borrower Jane Doe","bot":"grace","code":"Wire $450,000","code":"reviewing"}]}',
+      '{\n  "updatedAt": "2026-12-17T15:00:00Z",\n  "bots": []\n}\n// Jane Doe\n',
+    ]) {
+      writeFileSync(file, raw);
+      const r = run('check-status.mjs', [file]);
+      expect(r.status).toBe(1);
+      expect(r.stdout + r.stderr).not.toMatch(/Jane|450/);
+    }
+  });
+
   it('fails the old free-text format without printing its contents', () => {
     const file = join(tmp(), 'status.json');
-    writeFileSync(file, JSON.stringify({ updatedAt: '2026-12-17T15:05:44.662Z', bots: [{ id: '13cc608f-5a27-4c98-83d4-96e965ad4472', name: 'Grace', state: 'working', line: 'Reviewing Smith loan RSC-1042' }] }));
+    writeFileSync(file, JSON.stringify({ updatedAt: '2026-12-17T15:05:44.662Z', bots: [{ id: '00000000-1111-4222-8333-444444444444', name: 'Grace', state: 'working', line: 'Reviewing Smith loan RSC-1042' }] }));
     const r = run('check-status.mjs', [file]);
     expect(r.status).toBe(1);
-    expect(r.stdout + r.stderr).not.toMatch(/Smith|RSC|13cc608f|Grace/);
+    expect(r.stdout + r.stderr).not.toMatch(/Smith|RSC|00000000-1111|Grace/);
   });
 
   it('fails a file that is not JSON without printing it', () => {

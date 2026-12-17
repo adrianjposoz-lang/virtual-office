@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CODES, TTL_MS } from '../../shared/status.js';
 import { FUZZ } from '../../test/fuzz-corpus.js';
 import { TEST_KEYS } from './keys.js';
-import worker, { LIMITS } from '../index.js';
+import worker, { LIMITS, clientKey } from '../index.js';
 
 const BASE = 'https://vo.test';
 let ipSeq = 0;
@@ -20,6 +20,11 @@ function post(body, o = {}) {
 }
 const getFeed = async (/** @type {string} */ query = '') => /** @type {Promise<any>} */ ((await exports.default.fetch(`${BASE}/status.json${query}`)).json());
 const store = (/** @type {string} */ team) => env.STORE.get(env.STORE.idFromName(team));
+/** The limits use one-minute windows; start a burst well inside one so it can't straddle two. */
+async function freshMinute() {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < 15_000) await new Promise((r) => setTimeout(r, left + 100));
+}
 
 afterEach(() => reset());
 
@@ -68,7 +73,7 @@ describe('free text', () => {
   it('serves only codes from the list, whatever is in storage', async () => {
     await runInDurableObject(store('adrian'), async (_i, state) => {
       await state.storage.put('bots', {
-        '13cc608f-5a27-4c98-83d4-96e965ad4472': { state: 'working', line: 'Reviewing Smith loan RSC-1042', updatedAt: Date.now() },
+        '00000000-1111-4222-8333-444444444444': { state: 'working', line: 'Reviewing Smith loan RSC-1042', updatedAt: Date.now() },
         grace: { state: 'working', line: 'John Smith', updatedAt: Date.now() },
         nora: { code: 'Waiting on Jane Doe', updatedAt: Date.now() },
         claire: { code: 'drafting', handoffTo: null, updatedAt: Date.now() },
@@ -77,7 +82,20 @@ describe('free text', () => {
     });
     const feed = await getFeed();
     expect(feed.bots.map((/** @type {any} */ b) => [b.bot, b.code])).toEqual([['claire', 'drafting']]);
-    expect(JSON.stringify(feed)).not.toMatch(/Smith|RSC|Jane|13cc608f|usage/);
+    expect(JSON.stringify(feed)).not.toMatch(/Smith|RSC|Jane|00000000-1111|usage/);
+  });
+
+  it('survives corrupt stored entries and never serves an unchecked handoff', async () => {
+    await runInDurableObject(store('adrian'), (_i, state) => state.storage.put('bots', {
+      grace: { code: 'handing_off', handoffTo: 'John Smith, loan RSC-1042', updatedAt: Date.now() },
+      nora: { code: 'drafting', handoffTo: null, updatedAt: 'yesterday' },
+      claire: null,
+      sora: { code: 'testing', handoffTo: null, updatedAt: Date.now() },
+    }));
+    const r = await exports.default.fetch(`${BASE}/status.json`);
+    expect(r.status).toBe(200);
+    const feed = /** @type {any} */ (await r.json());
+    expect(feed.bots.map((/** @type {any} */ b) => b.bot)).toEqual(['sora']);
   });
 });
 
@@ -116,14 +134,16 @@ describe('allowlist', () => {
 });
 
 describe('rate limits', () => {
-  it('limits requests per IP', async () => {
+  it('limits requests per IP', { timeout: 30_000 }, async () => {
+    await freshMinute();
     const ip = freshIp();
     for (let i = 0; i < LIMITS.perIpPerMinute; i++) expect((await post({ bot: 'grace', code: 'idle' }, { ip })).status).toBe(200);
     expect((await post({ bot: 'grace', code: 'idle' }, { ip })).status).toBe(429);
     expect((await post({ bot: 'grace', code: 'idle' })).status).toBe(200);
   });
 
-  it('limits accepted reports per team key across IPs', async () => {
+  it('limits accepted reports per team key across IPs', { timeout: 30_000 }, async () => {
+    await freshMinute();
     for (let i = 0; i < LIMITS.perTeamPerMinute; i++) expect((await post({ bot: 'grace', code: 'idle' })).status).toBe(200);
     const r = await post({ bot: 'grace', code: 'idle' });
     expect(r.status).toBe(429);
@@ -135,6 +155,14 @@ describe('rate limits', () => {
     for (let i = 0; i < LIMITS.failsBeforeBlock; i++) expect((await post({ bot: 'grace', code: 'idle' }, { ip, key: `wrong-${i}`.padEnd(40, 'z') })).status).toBe(401);
     expect((await post({ bot: 'grace', code: 'idle' }, { ip })).status).toBe(429);
     expect((await post({ bot: 'grace', code: 'idle' })).status).toBe(200);
+  });
+
+  it('treats every address in one IPv6 /64 as one client', async () => {
+    expect(clientKey('2001:db8:1:2::1')).toBe(clientKey('2001:0db8:0001:0002:ffff:ffff:ffff:ffff'));
+    expect(clientKey('2001:db8:1:2::1')).not.toBe(clientKey('2001:db8:1:3::1'));
+    expect(clientKey('::1')).toBe('0:0:0:0::/64');
+    for (let i = 0; i < LIMITS.failsBeforeBlock; i++) expect((await post({}, { ip: `2001:db8:7:7::${(i + 1).toString(16)}`, key: null })).status).toBe(401);
+    expect((await post({ bot: 'grace', code: 'idle' }, { ip: '2001:db8:7:7:abcd::99' })).status).toBe(429);
   });
 
   it('forgets a blocked IP once its cleanup alarm runs', async () => {
@@ -166,7 +194,7 @@ describe('expiry', () => {
 describe('cron', () => {
   it('updates the heartbeat and purges old free-text entries and usage data', async () => {
     await runInDurableObject(store('adrian'), async (_i, state) => {
-      await state.storage.put({ bots: { '13cc608f-5a27-4c98-83d4-96e965ad4472': { state: 'waiting', line: "Waiting on Adrian's OK", updatedAt: 1 }, grace: { code: 'reviewing', handoffTo: null, updatedAt: Date.now() } }, usage: { percentLeft: 5 }, heartbeatAt: 1 });
+      await state.storage.put({ bots: { '00000000-1111-4222-8333-444444444444': { state: 'waiting', line: "Waiting on Adrian's OK", updatedAt: 1 }, grace: { code: 'reviewing', handoffTo: null, updatedAt: Date.now() } }, usage: { percentLeft: 5 }, heartbeatAt: 1 });
     });
     const ctx = createExecutionContext();
     await worker.scheduled(createScheduledController({ cron: '*/5 * * * *' }), env, ctx);

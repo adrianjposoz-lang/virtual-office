@@ -63,7 +63,7 @@ async function readCapped(request) {
 }
 
 /** @param {Record<string, Entry>} bots @param {ReadonlyArray<string>} allowed */
-const keepAllowed = (bots, allowed) => Object.fromEntries(Object.entries(bots).filter(([bot, e]) => parseReport({ bot, code: e.code }, allowed).ok));
+const keepAllowed = (bots, allowed) => Object.fromEntries(Object.entries(bots).filter(([bot, e]) => typeof e === 'object' && e !== null && Number.isFinite(e.updatedAt) && parseReport({ bot, code: e.code, handoffTo: e.handoffTo }, allowed).ok));
 
 /** One per team: the latest code for each bot, plus a per-team rate limit. */
 export class StatusStore extends DurableObject {
@@ -139,10 +139,19 @@ export class Guard extends DurableObject {
   async alarm() { await this.ctx.storage.deleteAll(); }
 }
 
+/** An IPv6 client usually owns a whole /64, so it is limited as one. @param {string} ip */
+export function clientKey(ip) {
+  if (!ip.includes(':')) return ip;
+  const [head, tail = ''] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [], right = tail ? tail.split(':') : [];
+  const full = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return full.slice(0, 4).map((h) => h.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+
 /** @param {Request} request @param {Env} env */
 async function postStatus(request, env) {
   const now = Date.now();
-  const guard = env.GUARD.get(env.GUARD.idFromName(request.headers.get('cf-connecting-ip') || 'unknown'));
+  const guard = env.GUARD.get(env.GUARD.idFromName(clientKey(request.headers.get('cf-connecting-ip') || 'unknown')));
   if (!(await guard.admit(now))) return tooMany();
   const text = await readCapped(request);
   if (text === null) return json({ error: 'body is larger than ' + LIMITS.bodyBytes + ' bytes' }, 413);

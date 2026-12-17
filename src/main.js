@@ -76,7 +76,7 @@ let feedFails = 0, heartbeatAt = null; const seenReport = {};
 async function fetchFeed(base) {
   const url = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
   const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
-  const j = parseFeed(await r.json(), ROSTER); if (!j) throw new Error('bad format'); return j;
+  const j = parseFeed(await r.json(), ROSTER, Date.now()); if (!j) throw new Error('bad format'); return j;
 }
 async function pollFeed() {
   let j = null, fromWorker = false;

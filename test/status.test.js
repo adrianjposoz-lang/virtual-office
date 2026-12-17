@@ -5,6 +5,7 @@ import { TEAM_BOTS } from '../shared/teams.js';
 import { FUZZ } from './fuzz-corpus.js';
 
 const BOTS = TEAM_BOTS.adrian;
+const NOW = Date.parse('2026-12-17T15:40:00Z');
 const BOT_CODES = Object.keys(CODES).filter((c) => CODES[c].from === 'bot');
 const WORDING = new Set(Object.values(CODES).map((c) => c.text));
 
@@ -76,37 +77,48 @@ describe('parseFeed (what the page will render)', () => {
       { bot: 'nora', code: 'waiting_approval', line: 'loan RSC-1042', handoffTo: 'John Smith' },
       ...FUZZ.map((s) => ({ bot: 'grace', code: s, line: s, text: s, name: s })),
       ...FUZZ.map((s) => ({ bot: s, code: 'reviewing', line: s })),
-      { id: '13cc608f-5a27-4c98-83d4-96e965ad4472', name: 'Grace', state: 'working', line: 'Reviewing Smith loan RSC-1042' },
+      { id: '00000000-1111-4222-8333-444444444444', name: 'Grace', state: 'working', line: 'Reviewing Smith loan RSC-1042' },
       null, 'grace', 7,
     ],
   };
 
   it('keeps only known bots with known codes, and drops every other field', () => {
-    const feed = parseFeed(hostile, BOTS);
+    const feed = parseFeed(hostile, BOTS, NOW);
     expect(feed?.bots.every((e) => BOTS.includes(e.bot) && Object.hasOwn(CODES, e.code))).toBe(true);
     expect(feed?.bots.find((e) => e.bot === 'nora')).toEqual({ bot: 'nora', code: 'waiting_approval', handoffTo: null, updatedAt: null });
     expect(feed?.lastReportAt).toBeNull();
   });
 
   it('never yields text outside the code list, whatever the feed says', () => {
-    const shown = (parseFeed(hostile, BOTS)?.bots ?? []).map((e) => lineFor(e.code));
+    const shown = (parseFeed(hostile, BOTS, NOW)?.bots ?? []).map((e) => lineFor(e.code));
     for (const line of shown) expect(WORDING.has(/** @type {string} */ (line))).toBe(true);
-    const out = JSON.stringify(parseFeed(hostile, BOTS));
+    const out = JSON.stringify(parseFeed(hostile, BOTS, NOW));
     for (const s of ['Smith', 'RSC', '1042', '＄', '＠', '<script', '1980', 'Main St']) expect(out).not.toContain(s);
   });
 
   it('treats a feed whose entries are all unrecognised as no feed, so the page falls back', () => {
-    const old = { updatedAt: '2026-12-17T15:35:00Z', bots: [{ id: '13cc608f-5a27-4c98-83d4-96e965ad4472', name: 'Grace', state: 'idle', line: 'Idle' }] };
-    expect(parseFeed(old, BOTS)).toBeNull();
-    expect(parseFeed({ updatedAt: '2026-12-17T15:35:00Z', bots: [] }, BOTS)?.bots).toEqual([]);
+    const old = { updatedAt: '2026-12-17T15:35:00Z', bots: [{ id: '00000000-1111-4222-8333-444444444444', name: 'Grace', state: 'idle', line: 'Idle' }] };
+    expect(parseFeed(old, BOTS, NOW)).toBeNull();
+    expect(parseFeed({ updatedAt: '2026-12-17T15:35:00Z', bots: [] }, BOTS, NOW)?.bots).toEqual([]);
+  });
+
+  it('expires stale entries the way the Worker does', () => {
+    const at = (/** @type {number} */ ms) => new Date(NOW - ms).toISOString();
+    const feed = parseFeed({ bots: [
+      { bot: 'grace', code: 'handing_off', handoffTo: 'nora', updatedAt: at(TTL_MS.working + 1000) },
+      { bot: 'nora', code: 'waiting_approval', updatedAt: at(TTL_MS.waiting + 1000) },
+      { bot: 'claire', code: 'error_login', updatedAt: at(TTL_MS.error - 1000) },
+      { bot: 'sora', code: 'done', updatedAt: at(30 * 86_400_000) },
+    ] }, BOTS, NOW);
+    expect(feed?.bots.map((e) => [e.bot, e.code, e.handoffTo])).toEqual([['grace', 'quiet', null], ['nora', 'quiet', null], ['claire', 'error_login', null], ['sora', 'done', null]]);
   });
 
   it('keeps one entry per bot', () => {
-    expect(parseFeed({ bots: [{ bot: 'grace', code: 'reviewing' }, { bot: 'grace', code: 'done' }] }, BOTS)?.bots.map((e) => e.code)).toEqual(['reviewing']);
+    expect(parseFeed({ bots: [{ bot: 'grace', code: 'reviewing' }, { bot: 'grace', code: 'done' }] }, BOTS, NOW)?.bots.map((e) => e.code)).toEqual(['reviewing']);
   });
 
   it('rejects feeds without a bots list', () => {
-    for (const f of [null, [], 'x', { bots: 'grace' }]) expect(parseFeed(f, BOTS)).toBeNull();
+    for (const f of [null, [], 'x', { bots: 'grace' }]) expect(parseFeed(f, BOTS, NOW)).toBeNull();
   });
 
   it('maps unknown codes to no line at all', () => {
@@ -120,10 +132,10 @@ describe('checkFeedFile (status-branch CI check)', () => {
   });
 
   it('rejects the old free-text format and never repeats its contents', () => {
-    const old = { updatedAt: '2026-12-17T15:05:44.662Z', bots: [{ id: '13cc608f-5a27-4c98-83d4-96e965ad4472', name: 'Grace', state: 'working', line: 'Reviewing Smith loan RSC-1042' }] };
+    const old = { updatedAt: '2026-12-17T15:05:44.662Z', bots: [{ id: '00000000-1111-4222-8333-444444444444', name: 'Grace', state: 'working', line: 'Reviewing Smith loan RSC-1042' }] };
     const problems = checkFeedFile(old, BOTS);
     expect(problems.length).toBeGreaterThan(0);
-    expect(problems.join('\n')).not.toMatch(/Smith|RSC|13cc608f|Grace/);
+    expect(problems.join('\n')).not.toMatch(/Smith|RSC|00000000-1111|Grace/);
   });
 
   it('rejects free text hidden in timestamps or a team field', () => {
