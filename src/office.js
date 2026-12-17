@@ -13,9 +13,34 @@ function canvasTex(w, h, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return { canvas: c, ctx, tex: t };
 }
-function floorLabel(scene, text, x, z, w, size, alpha, wall) {
+function patternTex(size, draw, rx, ry) {
+  const { tex } = canvasTex(size, size, draw); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(rx, ry); return tex;
+}
+const speckle = (ctx, W, H, n, colors) => { for (let i = 0; i < n; i++) { ctx.fillStyle = colors[i % colors.length]; ctx.fillRect(Math.random() * W, Math.random() * H, 1 + Math.random() * 2, 1 + Math.random() * 2); } };
+// Oak planks: two alternating boards per row so the tile wraps without a visible seam.
+const woodTex = (rx, ry) => patternTex(256, (ctx, W, H) => {
+  const h = H / 8;
+  for (let r = 0; r < 8; r++) {
+    const off = -((r * 53) % 128), cols = [0, 1].map(() => 'hsl(' + (28 + Math.random() * 6) + ',38%,' + (60 + Math.random() * 9) + '%)');
+    for (let k = 0; k < 3; k++) {
+      const x = off + k * 128; ctx.fillStyle = cols[k % 2]; ctx.fillRect(x, r * h, 128, h);
+      ctx.strokeStyle = 'rgba(110,70,35,.13)';
+      for (let g = 0; g < 4; g++) { const y = r * h + 3 + Math.random() * (h - 6); ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x + 40, y - 3, x + 80, y + 3, x + 128, y); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(70,40,18,.35)'; ctx.fillRect(x, r * h, 1.5, h);
+    }
+    ctx.fillStyle = 'rgba(70,40,18,.45)'; ctx.fillRect(0, r * h, W, 1.5);
+  }
+}, rx, ry);
+const carpetTex = (rx, ry) => patternTex(128, (ctx, W, H) => { ctx.fillStyle = '#ececec'; ctx.fillRect(0, 0, W, H); speckle(ctx, W, H, 2600, ['rgba(0,0,0,.10)', 'rgba(255,255,255,.9)', 'rgba(0,0,0,.05)']); }, rx, ry);
+const tileTex = (rx, ry) => patternTex(128, (ctx, W, H) => {
+  ctx.fillStyle = '#b9ab98'; ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (i + j) % 2 ? '#efe6d8' : '#d9b596'; ctx.fillRect(i * 64 + 2, j * 64 + 2, 60, 60); }
+  speckle(ctx, W, H, 500, ['rgba(0,0,0,.06)', 'rgba(255,255,255,.25)']);
+}, rx, ry);
+const INK = 'rgba(84,52,30,.62)';   // floor lettering on wood and tile; carpets keep white
+function floorLabel(scene, text, x, z, w, size, ink, wall) {
   const t = canvasTex(1024, 256, (ctx, W, H) => {
-    ctx.fillStyle = wall ? wall.color : 'rgba(255,255,255,' + (alpha || 0.42) + ')'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = wall ? wall.color : ink || 'rgba(255,255,255,.5)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     let px = 170; ctx.font = '700 ' + px + 'px system-ui, sans-serif';
     const tw = ctx.measureText(text).width; if (tw > W * 0.94) { px = Math.floor(px * W * 0.94 / tw); ctx.font = '700 ' + px + 'px system-ui, sans-serif'; }
     ctx.fillText(text, W / 2, H / 2);
@@ -30,34 +55,40 @@ export function buildOffice(scene) {
   const cyl = (r, h, color, x, y, z) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), mat(color)); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; };
 
   // ---- floor + outer walls
-  box(scene, FLOOR.w, 0.3, FLOOR.d, '#8c93a0', 0, -0.15, 0);
-  box(scene, FLOOR.w, 4.2, 0.3, '#aab2bf', 0, 2.1, -FLOOR.d / 2);
-  box(scene, 0.3, 4.2, FLOOR.d, '#a3abb8', -FLOOR.w / 2, 2.1, 0);
+  box(scene, FLOOR.w, 0.3, FLOOR.d, '#ffffff', 0, -0.15, 0, { map: woodTex(FLOOR.w / 4, FLOOR.d / 4) });
+  box(scene, FLOOR.w, 4.2, 0.3, '#eadccb', 0, 2.1, -FLOOR.d / 2);
+  box(scene, 0.3, 4.2, FLOOR.d, '#e2d3bf', -FLOOR.w / 2, 2.1, 0);
+  // skirting and rail, kept below the team board and the research screens
+  box(scene, FLOOR.w, 0.4, 0.06, '#9b7656', 0, 0.2, -FLOOR.d / 2 + 0.17); box(scene, FLOOR.w, 0.06, 0.1, '#f5ede2', 0, 0.42, -FLOOR.d / 2 + 0.19);
+  box(scene, 0.06, 0.4, FLOOR.d, '#93704f', -FLOOR.w / 2 + 0.17, 0.2, 0); box(scene, 0.1, 0.06, FLOOR.d, '#f5ede2', -FLOOR.w / 2 + 0.19, 0.42, 0);
 
   // ---- carpets with department names lettered in (kept clear of furniture)
   for (const [key, d] of Object.entries(DEPARTMENTS)) {
     const z = ZONES[key]; if (!z) continue;
-    box(scene, z.w, 0.04, z.d, d.color, z.x, 0.02, z.z).castShadow = false;
-    if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, 1, { y: 3.0, color: d.color });
+    box(scene, z.w, 0.03, z.d, new THREE.Color(d.color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;   // binding stays inside the zone
+    box(scene, z.w - 0.3, 0.04, z.d - 0.3, d.color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
+    if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, undefined, { y: 3.0, color: '#' + new THREE.Color(d.color).multiplyScalar(0.62).getHexString() });
     else floorLabel(scene, d.name, z.x, z.labelZ, Math.min(z.w - 1.4, 7.5), 120);
   }
 
   // ---- desks, chairs, monitors
-  for (const b of TEAM) {
+  for (const [i, b] of TEAM.entries()) {
     const L = desks[b.id], dk = L.desk, st = L.seat, big = b.dept === 'lead';
     const wDesk = big ? 3 : 1.6;
-    box(scene, wDesk, 0.1, 1, '#a98660', dk.x, 1.0, dk.z);
-    box(scene, 0.1, 1.0, 0.9, '#8d6e4d', dk.x - wDesk / 2 + 0.1, 0.5, dk.z);
-    box(scene, 0.1, 1.0, 0.9, '#8d6e4d', dk.x + wDesk / 2 - 0.1, 0.5, dk.z);
+    box(scene, wDesk, 0.1, 1, '#c09468', dk.x, 1.0, dk.z);
+    box(scene, 0.1, 1.0, 0.9, '#8d6748', dk.x - wDesk / 2 + 0.1, 0.5, dk.z);
+    box(scene, 0.1, 1.0, 0.9, '#8d6748', dk.x + wDesk / 2 - 0.1, 0.5, dk.z);
+    if (i % 3 === 0) cyl(0.07, 0.16, b.look.outfit, dk.x - 0.6, 1.13, dk.z + 0.2).castShadow = false;   // a mug on some desks
     // the monitor glows on both faces, so it reads as "on" from the camera side too
     const screenMat = new THREE.MeshStandardMaterial({ color: '#202632', emissive: '#4f9dff', emissiveIntensity: 0.0, roughness: 1 });
     box(scene, 0.9, 0.55, 0.06, '#1c1f26', dk.x, 1.5, dk.z - 0.15);
     box(scene, 0.8, 0.46, 0.1, '#000', dk.x, 1.5, dk.z - 0.15, { material: screenMat });
     box(scene, 0.1, 0.25, 0.1, '#333', dk.x, 1.2, dk.z - 0.15);
     monitors[b.id] = screenMat;
-    box(scene, 0.8, 0.1, 0.8, '#3b4252', st.x, 0.75, st.z);
+    const chair = new THREE.Color(DEPARTMENTS[b.dept].color).multiplyScalar(0.55);
+    box(scene, 0.8, 0.1, 0.8, chair, st.x, 0.75, st.z);
     box(scene, 0.1, 0.75, 0.1, '#2a2f3b', st.x, 0.37, st.z);
-    box(scene, 0.8, 0.9, 0.1, '#3b4252', st.x, 1.25, st.z - 0.42);
+    box(scene, 0.8, 0.9, 0.1, chair, st.x, 1.25, st.z - 0.42);
     box(scene, 0.5, 0.04, 0.16, b.look.outfit, dk.x + 0.55, 1.07, dk.z + 0.3);   // nameplate strip in the bot's colour
   }
 
@@ -77,36 +108,65 @@ export function buildOffice(scene) {
   box(scene, 2.4, 0.5, 0.9, '#6d5a78', -20.6, 0.25, -15.5); box(scene, 2.4, 0.5, 0.25, '#5d4c68', -20.6, 0.75, -15.9);
 
   // ---- lounge: sofas, rug, little tables
-  box(scene, 12, 0.04, 14.5, '#76707f', 22, 0.02, 1.9).castShadow = false;
-  floorLabel(scene, 'LOUNGE', 22, 9.8, 6, 120, 0.38);
+  const rug = canvasTex(256, 310, (ctx, W, H) => {
+    ctx.fillStyle = '#b46a4c'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#e9d6b8'; ctx.fillRect(10, 10, W - 20, H - 20);
+    ctx.fillStyle = '#c98a5e'; ctx.fillRect(18, 18, W - 36, H - 36); ctx.fillStyle = '#d9a173';
+    for (let y = 30; y < H - 30; y += 22) for (let x = 30 + ((y / 22) % 2) * 11; x < W - 30; x += 22) { ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.fill(); }
+    speckle(ctx, W, H, 1500, ['rgba(0,0,0,.08)', 'rgba(255,255,255,.12)']);
+  });
+  box(scene, 12, 0.04, 14.5, '#ffffff', 22, 0.02, 1.9, { map: rug.tex }).castShadow = false;
+  floorLabel(scene, 'LOUNGE', 22, 9.8, 6, 120, 'rgba(255,244,228,.55)');
   for (const s of SOFAS) {
-    box(scene, 4.3, 0.45, 1.0, '#7d6d9a', s.cx, 0.22, s.z);
-    box(scene, 4.3, 0.9, 0.25, '#6a5b86', s.cx, 0.7, s.z - 0.5);
-    box(scene, 0.25, 0.7, 1.0, '#6a5b86', s.cx - 2.1, 0.5, s.z); box(scene, 0.25, 0.7, 1.0, '#6a5b86', s.cx + 2.1, 0.5, s.z);
+    box(scene, 4.3, 0.45, 1.0, '#3f8088', s.cx, 0.22, s.z);
+    box(scene, 4.3, 0.9, 0.25, '#336a72', s.cx, 0.7, s.z - 0.5);
+    box(scene, 0.25, 0.7, 1.0, '#336a72', s.cx - 2.1, 0.5, s.z); box(scene, 0.25, 0.7, 1.0, '#336a72', s.cx + 2.1, 0.5, s.z);
   }
-  box(scene, 0.04, 1.4, 1.8, '#d9d3c4', FLOOR.w / 2 - 0.2, 2.3, 3);
+  const doodles = canvasTex(256, 200, (ctx, W, H) => {
+    ctx.fillStyle = '#f7f5f0'; ctx.fillRect(0, 0, W, H); ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.strokeStyle = '#2d6cdf'; ctx.strokeRect(22, 30, 60, 40); ctx.strokeRect(150, 30, 70, 40); ctx.beginPath(); ctx.moveTo(82, 50); ctx.lineTo(150, 50); ctx.stroke();
+    ctx.strokeStyle = '#e05d4f'; ctx.beginPath(); ctx.moveTo(30, 170); ctx.lineTo(80, 130); ctx.lineTo(120, 150); ctx.lineTo(200, 100); ctx.stroke();
+    ctx.strokeStyle = '#4e9a6a'; ctx.beginPath(); ctx.arc(200, 150, 18, 0, 7); ctx.stroke();
+  });
+  const wb = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.4), new THREE.MeshStandardMaterial({ map: doodles.tex, roughness: 0.6 }));
+  wb.rotation.y = -Math.PI / 2; wb.position.set(FLOOR.w / 2 - 0.23, 2.3, 3); scene.add(wb);
+  box(scene, 0.04, 1.5, 1.9, '#b8bcc4', FLOOR.w / 2 - 0.2, 2.3, 3);
+  for (const z of [2.1, 3.9]) box(scene, 0.06, 1.55, 0.06, '#8a8f98', FLOOR.w / 2 - 0.2, 0.78, z);   // whiteboard stand
 
   // ---- meeting room (north-east): carpet, long table, chairs
-  box(scene, MEETING.w, 0.04, MEETING.d, '#5f7f86', MEETING.x, 0.02, MEETING.z).castShadow = false;
-  box(scene, MEETING.table.w, 0.1, MEETING.table.d, '#a98660', MEETING.x, 1.0, MEETING.z);
-  for (const s of [-1, 1]) box(scene, 0.12, 1.0, MEETING.table.d - 0.2, '#8d6e4d', MEETING.x + s * (MEETING.table.w / 2 - 0.3), 0.5, MEETING.z);
+  box(scene, MEETING.w, 0.03, MEETING.d, '#3b4f53', MEETING.x, 0.015, MEETING.z).castShadow = false;
+  box(scene, MEETING.w - 0.3, 0.04, MEETING.d - 0.3, '#5f7f86', MEETING.x, 0.02, MEETING.z, { map: carpetTex(MEETING.w / 2, MEETING.d / 2) }).castShadow = false;
+  box(scene, MEETING.table.w, 0.1, MEETING.table.d, '#c09468', MEETING.x, 1.0, MEETING.z);
+  for (const s of [-1, 1]) box(scene, 0.12, 1.0, MEETING.table.d - 0.2, '#8d6748', MEETING.x + s * (MEETING.table.w / 2 - 0.3), 0.5, MEETING.z);
   for (const s of meetingSeats) {
     const back = s.face === 0 ? -0.42 : 0.42;
-    box(scene, 0.8, 0.1, 0.8, '#3b4252', s.x, 0.75, s.z); box(scene, 0.1, 0.75, 0.1, '#2a2f3b', s.x, 0.37, s.z);
-    box(scene, 0.8, 0.9, 0.1, '#3b4252', s.x, 1.25, s.z + back);
+    box(scene, 0.8, 0.1, 0.8, '#34494d', s.x, 0.75, s.z); box(scene, 0.1, 0.75, 0.1, '#2a2f3b', s.x, 0.37, s.z);
+    box(scene, 0.8, 0.9, 0.1, '#34494d', s.x, 1.25, s.z + back);
   }
-  floorLabel(scene, 'MEETING ROOM', MEETING.x, MEETING.z + MEETING.d / 2 - 1.1, 6, 120, 0.42);
+  floorLabel(scene, 'MEETING ROOM', MEETING.x, MEETING.z + MEETING.d / 2 - 1.1, 6, 120);
 
-  // ---- break room (south wall): counter, fridge, table
-  box(scene, 9, 1.1, 1.0, '#9aa3a8', 2.5, 0.55, 16.3); box(scene, 1.2, 2.6, 1.0, '#c4c9cc', -3.6, 1.3, 16.3);
-  box(scene, 0.6, 0.35, 0.5, '#2f3640', 2.2, 1.28, 16.3);
-  cyl(1.1, 0.1, '#b39b78', -6, 1.0, 12.5); cyl(0.12, 1.0, '#7d6a4a', -6, 0.5, 12.5);
+  // ---- break room (south wall): tile floor, counter, coffee corner, fridge, table
+  box(scene, 17, 0.04, 7.4, '#ffffff', -0.5, 0.02, 13.3, { map: tileTex(17 / 1.6, 7.4 / 1.6) }).castShadow = false;
+  box(scene, 9, 1.1, 1.0, '#5f7a73', 2.5, 0.55, 16.3); box(scene, 9.1, 0.07, 1.06, '#ece4d6', 2.5, 1.13, 16.3);
+  box(scene, 1.2, 2.6, 1.0, '#dfe3e4', -3.6, 1.3, 16.3); box(scene, 0.06, 0.8, 0.06, '#9aa3a8', -3.15, 1.7, 15.78);
+  box(scene, 0.6, 0.55, 0.5, '#2f3640', 2.2, 1.44, 16.3); box(scene, 0.16, 0.05, 0.05, '#ff8a3d', 2.2, 1.55, 16.04, { emissive: '#ff8a3d', emissiveIntensity: 1 });
+  for (const [k, c] of ['#f2efe9', '#e0706b', '#2d6cdf', '#f2efe9'].entries()) cyl(0.07, 0.16, c, 3.1 + k * 0.25, 1.25, 16.1).castShadow = false;
+  cyl(0.3, 1.1, '#e8eaec', 7.6, 0.55, 16.2); cyl(0.24, 0.6, '#7fc4e8', 7.6, 1.4, 16.2);   // water cooler
+  cyl(1.1, 0.1, '#c9a27a', -6, 1.0, 12.5); cyl(0.12, 1.0, '#7d6a4a', -6, 0.5, 12.5); cyl(0.3, 0.12, '#e8aa3c', -6, 1.11, 12.5);
   for (const a of [0, 1.6, 3.2, 4.8]) cyl(0.35, 0.5, '#c46b5a', -6 + Math.cos(a) * 1.8, 0.25, 12.5 + Math.sin(a) * 1.8);
-  floorLabel(scene, 'BREAK ROOM', 2.5, 10.5, 5.2, 70, 0.4);
+  floorLabel(scene, 'BREAK ROOM', 2.5, 10.5, 5.2, 70, INK);
 
   // ---- research area (west wall): table + three animated screens
   box(scene, 3.6, 0.1, 1.4, '#a98660', -20.5, 1.0, 11); box(scene, 0.1, 1.0, 1.2, '#8d6e4d', -22.1, 0.5, 11); box(scene, 0.1, 1.0, 1.2, '#8d6e4d', -18.9, 0.5, 11);
-  floorLabel(scene, 'RESEARCH', -20.5, 14.2, 5.2, 70, 0.4);
+  floorLabel(scene, 'RESEARCH', -20.5, 14.2, 5.2, 70, INK);
+  // bookshelf: shelves and spines painted on, so it costs one draw
+  const books = canvasTex(128, 140, (ctx, W, H) => {
+    ctx.fillStyle = '#7a5537'; ctx.fillRect(0, 0, W, H);
+    for (let r = 0; r < 4; r++) {
+      const y = 6 + r * 34; ctx.fillStyle = '#4a3220'; ctx.fillRect(5, y, W - 10, 30);
+      for (let x = 8, k = 0; x < W - 14; k++) { const w = 6 + ((k * 5 + r * 3) % 4) * 2, h = 18 + ((k * 7 + r) % 4) * 3; ctx.fillStyle = ['#c9453b', '#2d6cdf', '#e8aa3c', '#4e9a6a', '#f2efe9'][(k + r) % 5]; ctx.fillRect(x, y + 30 - h, w, h); x += w + 1; }
+    }
+  });
+  const shelf = box(scene, 0.45, 2.4, 2.2, '#ffffff', -FLOOR.w / 2 + 0.4, 1.2, 1.5, { map: books.tex }); shelf.castShadow = false;
   const makeScreen = (z, kind) => {
     const t = canvasTex(512, 320, () => {});
     const m = new THREE.Mesh(new THREE.PlaneGeometry(4, 2.5), new THREE.MeshBasicMaterial({ map: t.tex, toneMapped: false }));
@@ -167,18 +227,65 @@ export function buildOffice(scene) {
   }
   drawBoard({ counts: { working: 0, waiting: 0, error: 0, idle: 0 }, footer: '' });
 
-  // ---- plants & decor
-  const plant = (x, z) => { cyl(0.35, 0.5, '#7a5a3c', x, 0.25, z); const l = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), mat('#4c8a55')); l.position.set(x, 1.0, z); l.castShadow = true; scene.add(l); };
-  [[-27, 0.5], [13, -15.5], [-17, -15.5], [-17.2, -7.8], [27, 13.5], [14.5, 14], [-27, 15.5], [27, -0.5], [-8, 8], [16, 10]].forEach(([x, z]) => plant(x, z));
+  // ---- plants: three kinds in terracotta pots
+  const leaf = ['#4c8a55', '#5f9e4f', '#3f7a5a'].map((c) => mat(c, { flatShading: true }));
+  const plant = (x, z, k) => {
+    cyl(0.36, 0.55, '#c0714f', x, 0.27, z); cyl(0.4, 0.08, '#a85f40', x, 0.56, z);
+    const blob = (r, y, dx, dz, m) => { const l = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), m); l.position.set(x + dx, y, z + dz); l.castShadow = true; scene.add(l); };
+    if (k === 0) { blob(0.55, 1.0, 0, 0, leaf[0]); blob(0.4, 1.45, 0.15, -0.1, leaf[1]); }
+    else if (k === 1) for (let j = 0; j < 5; j++) { const a = j * 1.26, c = new THREE.Mesh(new THREE.ConeGeometry(0.1, 1.3 + (j % 2) * 0.4, 4), leaf[2]); c.position.set(x + Math.cos(a) * 0.12, 1.2, z + Math.sin(a) * 0.12); c.rotation.set(Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25); c.castShadow = true; scene.add(c); }
+    else { blob(0.45, 0.95, -0.15, 0, leaf[1]); blob(0.42, 1.0, 0.2, 0.1, leaf[0]); blob(0.35, 1.35, 0, -0.05, leaf[2]); }
+  };
+  [[-27.2, -0.2], [13, -15.5], [-17, -15.5], [-17.2, -7.8], [27, 13.5], [14.5, 14], [-27, 15.5], [27, -0.5], [-8, 8], [16, 10]].forEach(([x, z], k) => plant(x, z, k % 3));
 
-  // ---- lights
-  const hemi = new THREE.HemisphereLight('#dfe8f5', '#59606d', 0.75); scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#fff3df', 1.25); sun.position.set(-16, 34, 22); sun.castShadow = true;
+  // ---- soft light: additive pools under lamps and sun patches under windows (no extra lights to shade)
+  const glow = (inner, outer) => canvasTex(128, 128, (ctx) => { const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, inner); g.addColorStop(1, outer); ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128); }).tex;
+  const poolMat = new THREE.MeshBasicMaterial({ map: glow('rgba(255,206,140,1)', 'rgba(255,206,140,0)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.3, toneMapped: false });
+  const sunMat = new THREE.MeshBasicMaterial({ map: glow('rgba(255,240,205,1)', 'rgba(255,240,205,0)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.22, toneMapped: false });
+  const decal = (m, x, z, w, d) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m); p.rotation.x = -Math.PI / 2; p.position.set(x, 0.07, z); p.renderOrder = 1; scene.add(p); };
+  const shadeMat = mat('#f4e2c4', { emissive: '#ffcf8a', emissiveIntensity: 0.5 });
+  const pendant = (x, z, r) => {
+    box(scene, 0.03, 1.2, 0.03, '#3a3430', x, 4.0, z).castShadow = false;   // cord
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.48, 0.38, 20, 1, true), shadeMat); sh.position.set(x, 3.25, z); scene.add(sh);
+    decal(poolMat, x, z, r * 2, r * 2);
+  };
+  const floorLamp = (x, z) => {
+    cyl(0.28, 0.05, '#3a3430', x, 0.03, z); cyl(0.035, 2.2, '#3a3430', x, 1.1, z);
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.45, 20, 1, true), shadeMat); sh.position.set(x, 2.3, z); scene.add(sh);
+    decal(poolMat, x, z, 4, 4);
+  };
+  pendant(-6, 12.5, 2.6); pendant(-20.5, 11, 2.6); pendant(-24, -13.6, 2.4); pendant(0.8, 15.6, 2); pendant(4.2, 15.6, 2);
+  floorLamp(27.2, -4.6); floorLamp(16.4, 8.6);
+
+  // ---- windows: sky panes with a sun patch thrown onto the floor
+  const sky = canvasTex(128, 96, (ctx, W, H) => {
+    const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#8fc6ee'); g.addColorStop(0.75, '#d9ecf6'); g.addColorStop(1, '#fbe9c8'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.beginPath(); ctx.ellipse(36, 30, 16, 6, 0, 0, 7); ctx.ellipse(48, 26, 12, 6, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#f6f0e6'; ctx.lineWidth = 7; ctx.strokeRect(3.5, 3.5, W - 7, H - 7); ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.moveTo(0, 38); ctx.lineTo(W, 38); ctx.stroke();
+  });
+  const paneMat = new THREE.MeshBasicMaterial({ map: sky.tex, toneMapped: false });
+  const window_ = (x, z, rotY) => {
+    const g = new THREE.Group(); g.position.set(x, 2.3, z); g.rotation.y = rotY; scene.add(g);
+    g.add(new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.95), paneMat));
+    box(g, 2.8, 0.08, 0.3, '#f6f0e6', 0, -1.0, 0.12).castShadow = false;
+    const n = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+    decal(sunMat, x + n.x * 2.2, z + n.z * 2.2, 3 + Math.abs(n.z) * 1.5, 3 + Math.abs(n.x) * 1.5);
+  };
+  const north = -FLOOR.d / 2 + 0.16, west = -FLOOR.w / 2 + 0.16;
+  for (const x of [-16, -1.5, 5, 11]) window_(x, north, 0);   // clear of the Engineering wall label and the team board
+  window_(west, -11.5, Math.PI / 2); window_(west, -1.4, Math.PI / 2);
+
+  // ---- lights: warm key from the windows' side, warm bounce from the wood floor
+  const hemi = new THREE.HemisphereLight('#fff1dc', '#7a5c44', 0.85); scene.add(hemi);
+  const sun = new THREE.DirectionalLight('#ffe9c8', 1.35); sun.position.set(-16, 34, 22); sun.castShadow = true;
   sun.shadow.mapSize.set(4096, 4096); const sc = sun.shadow.camera; sc.left = -36; sc.right = 36; sc.top = 28; sc.bottom = -28; sc.near = 1; sc.far = 100; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = 3;
   scene.add(sun);
   function setNight(on) {
-    hemi.intensity = on ? 0.32 : 0.75; sun.intensity = on ? 0.18 : 1.25; sun.color.set(on ? '#8fa8d8' : '#fff3df');
-    scene.background = new THREE.Color(on ? '#0b0e15' : '#262c38');
+    hemi.intensity = on ? 0.3 : 0.85; sun.intensity = on ? 0.16 : 1.35; sun.color.set(on ? '#8fa8d8' : '#ffe9c8');
+    poolMat.opacity = on ? 0.75 : 0.3; sunMat.opacity = on ? 0 : 0.22; shadeMat.emissiveIntensity = on ? 1.4 : 0.5;
+    paneMat.color.set(on ? '#1f2a48' : '#ffffff');
+    scene.background = new THREE.Color(on ? '#0d0b10' : '#2b2420');
   }
   return { updaters, monitors, drawBoard, setNight };
 }
