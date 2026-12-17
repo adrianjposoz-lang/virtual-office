@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { TEAM } from './team.js';
+import { DEPARTMENTS, TEAM } from './team.js';
 import { buildOffice } from './office.js';
 import { Bot } from './bot.js';
+import { roamTick } from './ambient.js';
 import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
 import { FEED_TIMEOUT_MS, pollDelay } from './poll.js';
 import { lineFor, stateOf } from '../shared/status.js';
@@ -14,6 +15,8 @@ const WORKER_FEED = 'https://virtual-office-status.adrianposoz.workers.dev/statu
 const GITHUB_FEED = 'https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json';   // fallback
 const feedUrls = params.get('demo') === '1' ? [] : [WORKER_FEED, GITHUB_FEED];
 const phone = () => innerWidth < 700;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+Bot.still = reduceMotion.matches; reduceMotion.addEventListener('change', (e) => { Bot.still = e.matches; });
 
 // ---------- renderer / camera
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -178,10 +181,29 @@ $('bLock').onclick = () => { controls.enabled = !controls.enabled; $('bLock').te
 const tagLayer = $('tags');
 const SHORT = { 'Eng Lead': 'Eng', 'Audit Eng': 'Audit', 'dr eggbot': 'eggbot', 'Sales Audit': 'Sales', 'Marketing': 'Mktg', 'Ad Watch': 'Ads', 'Campaign': 'Camp', 'Listings': 'List', 'PC Help': 'PC', 'Track Rec': 'Track' };
 for (const b of bots) {
-  const d = document.createElement('div'); d.className = 'tag'; d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag;
+  const d = document.createElement('div'); d.className = 'tag'; d.style.setProperty('--dept', DEPARTMENTS[b.info.dept].color); d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag;
   const pr = document.createElement('div'); pr.style.cssText = 'display:none;font-size:.9em;text-align:center;opacity:.9'; d.appendChild(pr);
   tagLayer.appendChild(d); b.tag = d; b.tagPr = pr;
   b.tagLift = b.info.cloud ? [0, -30, -60][(desks[b.info.id].col ?? 0) % 3] : 0;   // neighbouring labelled cloud tags sit at three heights
+}
+const measure = (b) => ({ w: b.tag.offsetWidth + 4, h: b.tag.offsetHeight + 2 });
+const tagSize = new Map(bots.map((b) => [b, measure(b)]));
+const v = new THREE.Vector3();
+// Nearest tags keep their spot; a tag that would overlap one already placed steps up a line.
+function placeTags() {
+  const shown = [];
+  for (const b of bots) {
+    v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1 && b.group.visible;
+    const pr = b.status.pr || ''; if (b.tagPr.textContent !== pr) { b.tagPr.textContent = pr; b.tagPr.style.display = pr ? 'block' : 'none'; tagSize.set(b, measure(b)); }
+    b.tag.style.display = vis ? 'block' : 'none';
+    if (vis) shown.push({ b, x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight - (pr ? b.tagLift : 0), ...tagSize.get(b) });
+  }
+  shown.sort((a, c) => c.y - a.y);
+  const placed = [];
+  for (const t of shown) {
+    for (let k = 0; k < 2 && placed.some((p) => Math.abs(p.x - t.x) < (p.w + t.w) / 2 && Math.abs(p.y - t.y) < (p.h + t.h) / 2); k++) t.y -= t.h;
+    placed.push(t); t.b.tag.style.transform = `translate(${t.x}px,${t.y}px) translate(-50%,-100%)`;
+  }
 }
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 const ago = (ms) => { if (!ms) return 'no report yet'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m + ' min ago'; };
@@ -204,18 +226,17 @@ renderer.domElement.addEventListener('pointermove', pointerAt);
 renderer.domElement.addEventListener('pointerdown', pointerAt);
 
 // ---------- loop
-const clock = new THREE.Clock(); const v = new THREE.Vector3(); let boardKey = '', noteT = 0;
+const clock = new THREE.Clock(); let boardKey = '', noteT = 0, stillDrawn = false, rafId = 0;
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1), now = performance.now();
-  for (const u of office.updaters) u(dt, now);
-  const counts = { working: 0, waiting: 0, error: 0, idle: 0, meeting: 0 };
+  if (!Bot.still) { stillDrawn = false; for (const u of office.updaters) u(dt, now); roamTick(bots, now); }
+  else if (!stillDrawn) { stillDrawn = true; for (const u of office.updaters) u(1, now); }   // draw the screens once, then hold
   for (const b of bots) {
-    b.update(dt); if (b.group.visible) counts[b.status.state] = (counts[b.status.state] || 0) + 1;
+    b.update(dt);
     office.monitors[b.info.id].emissiveIntensity = b.typing ? 1.1 : 0;
-    v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1 && b.group.visible;
-    const pr = b.status.pr || ''; if (b.tagPr.textContent !== pr) { b.tagPr.textContent = pr; b.tagPr.style.display = pr ? 'block' : 'none'; }
-    b.tag.style.display = vis ? 'block' : 'none'; b.tag.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; b.tag.style.top = (-v.y * 0.5 + 0.5) * innerHeight - (pr ? b.tagLift : 0) + 'px';
   }
+  const counts = Bot.counts(bots);
+  placeTags();
   noteT += dt;
   if (noteT > 1) {
     noteT = 0; updateNote();
@@ -229,8 +250,9 @@ function frame() {
     const footer = sim.on ? 'SIMULATION' : feedMode === 'live' ? (stale ? 'Last update: ' + fmtCT(feedUpdatedAt) : 'LIVE \u00b7 updated ' + (feedUpdatedAt ? fmtCT(feedUpdatedAt) : '')) : 'DEMO \u00b7 NOT CONNECTED';
     const key = JSON.stringify([counts, footer]); if (key !== boardKey) { boardKey = key; office.drawBoard({ counts, footer, tone: sim.on ? '#c98a1b' : feedMode === 'live' ? '#4e9a6a' : '#9fb0c4' }); }
   }
-  controls.update(); renderer.render(scene, camera); requestAnimationFrame(frame);
+  controls.update(); renderer.render(scene, camera); rafId = requestAnimationFrame(frame);
 }
+document.addEventListener('visibilitychange', () => { cancelAnimationFrame(rafId); if (!document.hidden) { clock.getDelta(); rafId = requestAnimationFrame(frame); } });
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 if (import.meta.env.DEV) /** @type {any} */ (window).__office = { bots, startSim, stopSim, poll: pollFeed, mode: () => feedMode };
 updateNote(); frame();
