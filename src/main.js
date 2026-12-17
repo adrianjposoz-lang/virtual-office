@@ -4,7 +4,7 @@ import { TEAM } from './team.js';
 import { buildOffice } from './office.js';
 import { Bot } from './bot.js';
 import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
-import { pollDelay } from './poll.js';
+import { FEED_TIMEOUT_MS, pollDelay } from './poll.js';
 import { lineFor, stateOf } from '../shared/status.js';
 import { loadFeed } from './feed.js';
 
@@ -74,14 +74,15 @@ let feedMode = 'demo', feedUpdatedAt = null, firstLive = true;
 const sim = { on: false };
 function applyMode() { for (const b of bots) b.simulating = feedMode === 'demo' || sim.on; }
 
-let feedFails = 0, heartbeatAt = null; const seenReport = {};
+let feedFails = 0, workerMisses = 0, heartbeatAt = null; const seenReport = {};
 async function fetchFeed(base) {
   const url = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
-  const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
+  const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }); if (!r.ok) throw new Error(String(r.status));
   return r.json();
 }
 async function pollFeed() {
   const loaded = await loadFeed(feedUrls, ROSTER, Date.now(), fetchFeed);
+  workerMisses = loaded.url === WORKER_FEED ? 0 : workerMisses + 1;   // the fallback answering doesn't stop the backoff
   if (!loaded.feed && !loaded.reached) { feedFails++; return; }
   feedFails = 0;
   if (!loaded.feed) {   // the feeds answered but nobody has reported: back to the demo view
@@ -112,7 +113,7 @@ async function pollFeed() {
 /** @type {ReturnType<typeof setTimeout> | undefined} */ let pollTimer;
 function schedulePoll() {
   clearTimeout(pollTimer);
-  const delay = pollDelay(document.hidden, feedFails);
+  const delay = pollDelay(document.hidden, Math.max(feedFails, workerMisses));
   if (delay !== null) pollTimer = setTimeout(() => pollFeed().finally(schedulePoll), delay);
 }
 if (feedUrls.length) {
