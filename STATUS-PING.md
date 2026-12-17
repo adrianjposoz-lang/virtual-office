@@ -53,7 +53,7 @@ Use `in_meeting` while the bot is sitting in a live meeting or call (for example
 
 ## Bot slugs
 
-Adrian's team: `grace`, `eng-lead`, `audit-eng`, `tinkabot`, `dr-eggbot`, `sales-audit`, `sora`, `donald`, `goofy`, `mickey`, `dialer`, `marketing`, `ad-watch`, `campaign`, `content`, `listings`, `claire`, `nora`, `pc-help`, `ai-drian`, `track-record`, `photo`, and the cloud slots `cloud-1` to `cloud-8`. The list is `src/team.js`; other teams' slugs go in `shared/teams.js`.
+Adrian's team: `grace`, `eng-lead`, `audit-eng`, `tinkabot`, `dr-eggbot`, `sales-audit`, `sora`, `donald`, `goofy`, `mickey`, `dialer`, `marketing`, `ad-watch`, `campaign`, `content`, `listings`, `claire`, `nora`, `pc-help`, `ai-drian`, `track-record`, `photo`, `recon`, `planner`, and the cloud slots `cloud-1` to `cloud-8`. The list is `src/team.js`; other teams' slugs go in `shared/teams.js`.
 
 ## Cloud slots
 

@@ -5,8 +5,8 @@
 // and shows as an empty desk when idle. A department with cols wraps into a second row of desks in front of the first.
 export const DEPARTMENTS = {
   lead:      { name: 'LEAD OFFICE',  color: '#a8788a' },
-  eng:       { name: 'ENGINEERING',  color: '#8a7fb0', row: 1, cx: -9, cols: 6 },
-  marketing: { name: 'MARKETING',    color: '#b0805f', row: 1, cx: 6 },
+  eng:       { name: 'ENGINEERING',  color: '#8a7fb0', row: 1, cx: -8.4, cols: 7 },
+  marketing: { name: 'MARKETING',    color: '#b0805f', row: 1, cx: 7.4 },
   sales:     { name: 'SALES',  color: '#6f9a80', row: 2, cx: -14 },
   ops:       { name: 'OPS / ADMIN',  color: '#6b86a8', row: 2, cx: 3 },
 };
@@ -35,5 +35,7 @@ export const TEAM = [
   { id: 'ai-drian', name: "Ai-drian", tag: "Ai-drian", role: "Adrian's stand-in", dept: 'ops', look: { g: 'm', skin: '#e6c09a', hair: '#5a3a22', hs: 'short', outfit: '#2d3b55', os: 'shirt', acc: ['tie'] } },
   { id: 'track-record', name: "Track Record Review", tag: "Track Rec", role: "Reviews track records", dept: 'ops', look: { g: 'f', skin: '#f1d3b5', hair: '#2a1c14', hs: 'long', outfit: '#8aa05a', os: 'blouse-skirt', skirt: '#4a4f63', acc: ['glasses'] } },
   { id: 'photo', name: "Photo Collage", tag: "Photo", role: "Makes photo collages", dept: 'ops', look: { g: 'f', skin: '#c68b5e', hair: '#b3452a', hs: 'bob', outfit: '#e0a050', os: 'dress' } },
+  { id: 'recon', name: "Recon", tag: "Recon", role: "Engineering researcher", dept: 'eng', look: { g: 'm', skin: '#c68b5e', hair: '#1a1a1f', hs: 'short', outfit: '#4f6b3a', os: 'hoodie', acc: ['glasses'] } },
+  { id: 'planner', name: "Planner", tag: "Planner", role: "Writes PR briefs", dept: 'eng', look: { g: 'f', skin: '#f1d3b5', hair: '#5a3a22', hs: 'bun', outfit: '#8a6fb5', os: 'blouse-skirt', skirt: '#3d3358', acc: ['lanyard'] } },
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: `cloud-${n}`, name: `Cloud agent ${n}`, tag: `Cloud ${n}`, role: 'Cloud agent run by Engineering Lead', dept: 'eng', cloud: true, look: { g: 'x', skin: '#aab3bd', hair: '#aab3bd', hs: 'bald', outfit: '#5b8fd9', os: 'hoodie', acc: ['robot'] } })),
 ];

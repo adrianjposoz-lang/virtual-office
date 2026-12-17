@@ -54,8 +54,8 @@ export const MEETING = { x: 19.5, z: -11, w: 10, d: 8, table: { w: 8, d: 1.6 } }
 /** @type {any[]} */
 export const meetingSeats = [];
 for (const x of [16.5, 18.5, 20.5, 22.5]) {
-  meetingSeats.push({ x, z: -9.7, face: FACE.north, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: null });
   meetingSeats.push({ x, z: -12.3, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [24.3, -12.3] });
+  meetingSeats.push({ x, z: -9.7, face: FACE.north, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: null });
 }
 
 // Knock queue outside the lead's door: the first spot is at the door (that bot knocks), the rest line up along the glass

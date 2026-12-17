@@ -70,6 +70,15 @@ describe('in_meeting', () => {
   });
 });
 
+describe('Recon and Planner', () => {
+  it('are on Adrian\'s team and report codes only', () => {
+    for (const bot of ['recon', 'planner']) {
+      expect(parseReport({ bot, code: 'researching' }, BOTS).ok).toBe(true);
+      expect(parseReport({ bot, code: 'drafting', pr: 'leadbase #159' }, BOTS).ok).toBe(false);
+    }
+  });
+});
+
 describe('cloud slots and PR labels', () => {
   it('lists exactly cloud-1 to cloud-8 on Adrian\'s team', () => {
     expect(CLOUD_SLOTS).toEqual(['cloud-1', 'cloud-2', 'cloud-3', 'cloud-4', 'cloud-5', 'cloud-6', 'cloud-7', 'cloud-8']);

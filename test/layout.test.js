@@ -25,9 +25,10 @@ describe('Meeting Room', () => {
 });
 
 describe('Engineering with cloud slots', () => {
-  it('gives all eight cloud slots and the engineering bots a desk inside the Engineering area', () => {
+  it('gives all eight cloud slots, Recon, Planner and the other engineering bots a desk inside the Engineering area', () => {
     const eng = TEAM.filter((b) => b.dept === 'eng');
     expect(eng.filter((b) => b.cloud)).toHaveLength(8);
+    expect(eng.map((b) => b.id)).toEqual(expect.arrayContaining(['recon', 'planner']));
     for (const b of eng) { expect(inside(desks[b.id].desk, ZONES.eng), b.id).toBe(true); expect(inside(desks[b.id].seat, ZONES.eng), b.id).toBe(true); }
   });
 
@@ -55,6 +56,18 @@ describe('knock queue', () => {
     for (const code of ['waiting_approval', 'waiting_answer', 'waiting_review']) expect(placeFor(info('nora'), { code }, NOW)).toBe('door');
     expect(doorQueue.filter((s) => s.knock)).toEqual([doorQueue[0]]);
     for (let i = 0; i < doorQueue.length; i++) for (let j = i + 1; j < doorQueue.length; j++) expect(Math.hypot(doorQueue[i].x - doorQueue[j].x, doorQueue[i].z - doorQueue[j].z)).toBeGreaterThan(1.2);
+  });
+});
+
+describe('Recon and Planner', () => {
+  it('get regular Engineering desks: seated while working, lounge when idle', () => {
+    for (const id of ['recon', 'planner']) {
+      expect(info(id)).toMatchObject({ dept: 'eng' });
+      expect(info(id).cloud).toBeUndefined();
+      expect(desks[id].seat.area).toBe('row1');
+      expect(placeFor(info(id), { code: 'researching' }, NOW)).toBe('desk');
+      expect(placeFor(info(id), { code: 'idle' }, NOW)).toBe('lounge');
+    }
   });
 });
 

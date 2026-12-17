@@ -141,6 +141,15 @@ describe('in_meeting', () => {
   });
 });
 
+describe('Recon and Planner', () => {
+  it('accepts their pings with the team key and serves them', async () => {
+    expect((await post({ bot: 'recon', code: 'researching' })).status).toBe(200);
+    expect((await post({ bot: 'planner', code: 'drafting' })).status).toBe(200);
+    expect((await post({ bot: 'planner', code: 'drafting', pr: 'leadbase #159' })).status).toBe(400);
+    expect((await getFeed()).bots.map((/** @type {any} */ b) => [b.bot, b.code])).toEqual([['recon', 'researching'], ['planner', 'drafting']]);
+  });
+});
+
 describe('cloud slots', () => {
   it('accepts a slot with a "repo #123" label and serves only slot, code, label and times', async () => {
     expect((await post({ bot: 'cloud-1', code: 'building', pr: 'leadbase #159' })).status).toBe(200);
