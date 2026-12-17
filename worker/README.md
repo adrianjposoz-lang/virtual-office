@@ -1,12 +1,14 @@
 # virtual-office-status (Cloudflare Worker)
 
-Keeps the latest status for each bot. One Durable Object (SQLite-backed, works on the free plan) per team.
+Keeps the latest status code for each bot. One Durable Object per team (`StatusStore`), one per client IP for rate limiting (`Guard`).
 
-- `POST /status` with `Authorization: Bearer <team key>` and `{id, state, line, handoffTo?}`
-- `POST /usage` with `{percentLeft, resetsAt}` (optional)
-- `GET /status.json[?team=name]` returns `{updatedAt, lastReportAt, team, usage, bots}`. CORS is open for GET.
-- `working` with no new report for 10 minutes is shown as `idle`.
-- A cron trigger runs every 5 minutes as a heartbeat (it refreshes `updatedAt`).
-- Keys live in the `KEYS` secret, a JSON map like `{"adrian": "...", "aidan": "...", "dan": "..."}`. They are never stored in this repo.
+- `POST /status` with `Authorization: Bearer <team key>` and exactly `{bot, code, handoffTo?}`. `bot` and `handoffTo` must be slugs listed for the key's team in `shared/teams.js`; `code` must be a bot code in `shared/status.js`. Any other field, unknown code or unknown bot is a 400. No text is ever accepted or stored.
+- `GET /status.json[?team=name]` returns `{updatedAt, lastReportAt, team, bots: [{bot, code, handoffTo, updatedAt}]}`. CORS is open for GET; browsers may cache it for 15 seconds.
+- Expiry: working turns "quiet" after 10 minutes, waiting after 4 hours, error after 2 hours. Idle and done never expire.
+- Limits: body 1 KB (413), 60 POSTs a minute per IP and 120 accepted reports a minute per team key (429), and 20 wrong keys from one IP in 10 minutes block it for 15 minutes.
+- Keys live in the `KEYS` secret, a JSON map like `{"adrian": "...", "aidan": "...", "dan": "..."}`. Keys under 32 characters are ignored. Keys are compared by SHA-256 hash with `crypto.subtle.timingSafeEqual`, so neither the key nor its length leaks through timing.
+- The cron (`*/5 * * * *`) refreshes the heartbeat and deletes stored entries that aren't a listed code for a listed bot, including anything left from the old free-text format.
 
-Source: `index.js`. It was deployed with the Cloudflare API (module Worker, Durable Object migration `new_sqlite_classes: [StatusStore]`, secret binding `KEYS`, cron `*/5 * * * *`).
+Config: `wrangler.toml`. Tests: `worker/test/` (run with `npm test`; they use the real Workers runtime through `@cloudflare/vitest-plugin`). Local run: `npm run worker:dev` with `KEYS` in `worker/.dev.vars`.
+
+Deploy with `npx wrangler deploy --config worker/wrangler.toml`. The first API deploy recorded no Durable Object migration tag, so `wrangler.toml` lists only the migration that adds `Guard`.

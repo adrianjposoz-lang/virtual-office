@@ -1,96 +1,185 @@
-// virtual-office-status: a tiny Cloudflare Worker + Durable Object that keeps each bot's latest status.
-//   POST /status      (Authorization: Bearer <team key>)  {id, state, line, handoffTo?}   -> store one status
-//   POST /usage       (Authorization: Bearer <team key>)  {percentLeft, resetsAt}          -> store a usage reading
-//   GET  /status.json[?team=name]                          -> {updatedAt, lastReportAt, team, usage, bots:[...]}  (CORS open)
-// Secrets: KEYS = JSON {"teamname":"key", ...}. Each team has its own store. Cron every 5 min = heartbeat.
+// virtual-office-status: keeps each bot's latest status code. Bots never send text.
+//   POST /status       Authorization: Bearer <team key>, body {bot, code, handoffTo?}
+//   GET  /status.json[?team=name]  -> {updatedAt, lastReportAt, team, bots: [{bot, code, handoffTo, updatedAt}]}
+// Secret KEYS = JSON {"team": "key", ...}; keys shorter than 32 characters are ignored.
+import { DurableObject } from 'cloudflare:workers';
+import { effectiveCode, parseReport } from '../shared/status.js';
+import { DEFAULT_TEAM, TEAM_BOTS } from '../shared/teams.js';
 
-const STATES = ['working', 'idle', 'waiting', 'error', 'done'];
-const STALE_MS = 10 * 60 * 1000;
+export const LIMITS = Object.freeze({
+  bodyBytes: 1024,
+  perIpPerMinute: 60,
+  perTeamPerMinute: 120,
+  failsBeforeBlock: 20,
+  failWindowMs: 10 * 60_000,
+  blockMs: 15 * 60_000,
+  minKeyLength: 32,
+});
+
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'content-type' };
+/** @param {unknown} obj @param {number} [status] @param {Record<string, string>} [extra] */
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
+const tooMany = () => json({ error: 'too many requests' }, 429, { 'retry-after': '60' });
 
-function teamsOf(env) { try { return JSON.parse(env.KEYS || '{}'); } catch { return {}; } }
-function safeEq(a, b) { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
-function teamForKey(env, key) { const t = teamsOf(env); let found = null; for (const [name, k] of Object.entries(t)) if (typeof k === 'string' && safeEq(k, key)) found = name; return found; }
+/** @typedef {{ code: string, handoffTo: string | null, updatedAt: number }} Entry */
+/** @typedef {{ KEYS?: string, STORE: DurableObjectNamespace<StatusStore>, GUARD: DurableObjectNamespace<Guard> }} Env */
 
-// A status line must stay short and generic: no emails, links, money, or long numbers.
-export function checkLine(raw) {
-  if (typeof raw !== 'string') return { error: 'line must be text' };
-  const line = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (line.length > 80) return { error: 'line is longer than 80 characters' };
-  if (/[^\s@]+@[^\s@]+/.test(line)) return { error: 'line looks like it has an email address' };
-  if (/https?:\/\/|www\./i.test(line)) return { error: 'line has a link' };
-  if (/[$\u20ac\u00a3]\s?\d|\d\s?(usd|dollars?|bucks|k\b)|\d+(\.\d+)?\s?%/i.test(line)) return { error: 'line looks like it has an amount' };
-  if (/\d{5,}|\d[\d,.\- ]{5,}\d|#\s?\d/.test(line)) return { error: 'line has a long number (use generic wording)' };
-  if (/\b\d{1,5}\s+[A-Za-z]+(\s+[A-Za-z]+)?\s+(st|street|rd|road|ave|avenue|dr|drive|ln|lane|blvd|boulevard|way|ct|court|pl|place|cir|circle)\b/i.test(line)) return { error: 'line looks like a street address' }; // street-address
-  return { line };
+/** @param {Env} env @returns {Array<[string, string]>} */
+function teamKeys(env) {
+  let parsed;
+  try { parsed = JSON.parse(env.KEYS || '{}'); } catch { return []; }
+  if (typeof parsed !== 'object' || parsed === null) return [];
+  return Object.entries(parsed).filter(([team, key]) => Object.hasOwn(TEAM_BOTS, team) && typeof key === 'string' && key.length >= LIMITS.minKeyLength);
 }
-const checkId = (s) => typeof s === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(s);
 
-export class StatusStore {
-  constructor(state) { this.state = state; }
-  async fetch(request) {
-    const url = new URL(request.url); const s = this.state.storage;
-    const now = Date.now();
-    if (url.pathname === '/put') {
-      const e = await request.json(); const bots = (await s.get('bots')) || {};
-      bots[e.id] = { state: e.state, line: e.line, handoffTo: e.handoffTo || null, updatedAt: now };
-      await s.put('bots', bots); await s.put('lastReportAt', now); await s.put('heartbeatAt', now);
-      return json({ ok: true });
-    }
-    if (url.pathname === '/usage') { const u = await request.json(); await s.put('usage', { percentLeft: u.percentLeft, resetsAt: u.resetsAt, updatedAt: now }); return json({ ok: true }); }
-    if (url.pathname === '/heartbeat') { await this.expire(); await s.put('heartbeatAt', now); return json({ ok: true }); }
-    if (url.pathname === '/get') {
-      await this.expire();
-      const bots = (await s.get('bots')) || {};
-      const heartbeatAt = (await s.get('heartbeatAt')) || null, lastReportAt = (await s.get('lastReportAt')) || null;
-      return json({ heartbeatAt, lastReportAt, usage: (await s.get('usage')) || null,
-        bots: Object.entries(bots).map(([id, b]) => ({ id, state: b.state, line: b.line, handoffTo: b.handoffTo, updatedAt: new Date(b.updatedAt).toISOString() })) });
-    }
-    return json({ error: 'not found' }, 404);
+/** @param {string} s */
+const sha256 = (s) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+
+/** Compares hashes so neither the key nor its length leaks through timing. Checks every team. @param {Env} env @param {string} key */
+async function teamForKey(env, key) {
+  const given = await sha256(key);
+  let found = null;
+  for (const [team, k] of teamKeys(env)) if (crypto.subtle.timingSafeEqual(given, await sha256(k)) && found === null) found = team;
+  return found;
+}
+
+/** @param {Request} request @returns {Promise<string | null>} null when the body is over the cap */
+async function readCapped(request) {
+  if (Number(request.headers.get('content-length') || 0) > LIMITS.bodyBytes) return null;
+  if (!request.body) return '';
+  const reader = request.body.getReader(), chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > LIMITS.bodyBytes) { await reader.cancel(); return null; }
+    chunks.push(value);
   }
-  // a "working" status nobody has refreshed for 10 minutes is shown as idle
-  async expire() {
-    const s = this.state.storage, now = Date.now(); const bots = (await s.get('bots')) || {}; let changed = false;
-    for (const b of Object.values(bots)) if (b.state === 'working' && now - b.updatedAt > STALE_MS) { b.state = 'idle'; b.line = 'Quiet for 10+ minutes'; b.handoffTo = null; changed = true; }
-    if (changed) await s.put('bots', bots);
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.byteLength; }
+  return new TextDecoder().decode(all);
+}
+
+/** @param {Record<string, Entry>} bots @param {ReadonlyArray<string>} allowed */
+const keepAllowed = (bots, allowed) => Object.fromEntries(Object.entries(bots).filter(([bot, e]) => allowed.includes(bot) && parseReport({ bot, code: e.code }, allowed).ok));
+
+/** One per team: the latest code for each bot, plus a per-team rate limit. */
+export class StatusStore extends DurableObject {
+  /** @param {{ bot: string, code: string, handoffTo: string | null }} report @param {number} now @returns {Promise<boolean>} false when rate limited */
+  async record(report, now) {
+    const s = this.ctx.storage, minute = Math.floor(now / 60_000);
+    const rate = /** @type {{ minute: number, count: number } | undefined} */ (await s.get('rate')) ?? { minute, count: 0 };
+    if (rate.minute !== minute) Object.assign(rate, { minute, count: 0 });
+    rate.count++;
+    if (rate.count > LIMITS.perTeamPerMinute) { await s.put('rate', rate); return false; }
+    const bots = /** @type {Record<string, Entry> | undefined} */ (await s.get('bots')) ?? {};
+    bots[report.bot] = { code: report.code, handoffTo: report.handoffTo, updatedAt: now };
+    await s.put({ bots, rate, lastReportAt: now, heartbeatAt: now });
+    return true;
   }
+
+  /** @param {ReadonlyArray<string>} allowed @param {number} now */
+  async view(allowed, now) {
+    const s = this.ctx.storage;
+    /** @type {Record<string, Entry>} */
+    const bots = keepAllowed((await s.get('bots')) ?? {}, allowed);
+    return {
+      heartbeatAt: /** @type {number | undefined} */ (await s.get('heartbeatAt')) ?? null,
+      lastReportAt: /** @type {number | undefined} */ (await s.get('lastReportAt')) ?? null,
+      bots: Object.entries(bots).map(([bot, e]) => {
+        const code = effectiveCode(e.code, e.updatedAt, now);
+        return { bot, code, handoffTo: code === e.code ? e.handoffTo : null, updatedAt: new Date(e.updatedAt).toISOString() };
+      }),
+    };
+  }
+
+  /** Cron: drop anything that isn't a valid code for an allowed bot (including old free-text entries) and mark the heartbeat. @param {ReadonlyArray<string>} allowed @param {number} now */
+  async heartbeat(allowed, now) {
+    const s = this.ctx.storage;
+    await s.put({ bots: keepAllowed((await s.get('bots')) ?? {}, allowed), heartbeatAt: now });
+    await s.delete('usage');
+  }
+}
+
+/** One per client IP: a per-minute request limit, and a block after repeated wrong keys. */
+export class Guard extends DurableObject {
+  /** @param {number} now @returns {Promise<boolean>} */
+  async admit(now) {
+    const g = await this.load(now);
+    if (now < g.blockedUntil) return false;
+    g.count++;
+    await this.save(g, now);
+    return g.count <= LIMITS.perIpPerMinute;
+  }
+
+  /** @param {number} now */
+  async fail(now) {
+    const g = await this.load(now);
+    g.fails = [...g.fails.filter((t) => now - t < LIMITS.failWindowMs), now];
+    if (g.fails.length >= LIMITS.failsBeforeBlock) g.blockedUntil = now + LIMITS.blockMs;
+    await this.save(g, now);
+  }
+
+  /** @param {number} now @returns {Promise<{ minute: number, count: number, fails: number[], blockedUntil: number }>} */
+  async load(now) {
+    const minute = Math.floor(now / 60_000);
+    const g = /** @type {{ minute: number, count: number, fails: number[], blockedUntil: number } | undefined} */ (await this.ctx.storage.get('g')) ?? { minute, count: 0, fails: [], blockedUntil: 0 };
+    if (g.minute !== minute) Object.assign(g, { minute, count: 0 });
+    return g;
+  }
+
+  /** @param {{ blockedUntil: number }} g @param {number} now */
+  async save(g, now) {
+    await this.ctx.storage.put('g', g);
+    await this.ctx.storage.setAlarm(Math.max(now + LIMITS.failWindowMs, g.blockedUntil) + 60_000);
+  }
+
+  async alarm() { await this.ctx.storage.deleteAll(); }
+}
+
+/** @param {Request} request @param {Env} env */
+async function postStatus(request, env) {
+  const now = Date.now();
+  const guard = env.GUARD.get(env.GUARD.idFromName(request.headers.get('cf-connecting-ip') || 'unknown'));
+  if (!(await guard.admit(now))) return tooMany();
+  const text = await readCapped(request);
+  if (text === null) return json({ error: 'body is larger than ' + LIMITS.bodyBytes + ' bytes' }, 413);
+  const auth = request.headers.get('authorization') || '';
+  const team = auth.startsWith('Bearer ') ? await teamForKey(env, auth.slice(7).trim()) : null;
+  if (!team) { await guard.fail(now); return json({ error: 'bad or missing key' }, 401); }
+  let body;
+  try { body = JSON.parse(text); } catch { return json({ error: 'body must be JSON' }, 400); }
+  const parsed = parseReport(body, TEAM_BOTS[team]);
+  if (!parsed.ok) return json({ error: parsed.error }, 400);
+  const store = env.STORE.get(env.STORE.idFromName(team));
+  if (!(await store.record(parsed.report, now))) return tooMany();
+  return json({ ok: true });
+}
+
+/** @param {URL} url @param {Env} env */
+async function getStatus(url, env) {
+  const team = url.searchParams.get('team') || DEFAULT_TEAM;
+  if (!Object.hasOwn(TEAM_BOTS, team)) return json({ error: 'unknown team' }, 404, CORS);
+  const now = Date.now();
+  const v = await env.STORE.get(env.STORE.idFromName(team)).view(TEAM_BOTS[team], now);
+  const iso = (/** @type {number | null} */ t) => (t ? new Date(t).toISOString() : null);
+  return json({ updatedAt: iso(v.heartbeatAt ?? now), lastReportAt: iso(v.lastReportAt), team, bots: v.bots }, 200, { ...CORS, 'cache-control': 'public, max-age=15' });
 }
 
 export default {
+  /** @param {Request} request @param {Env} env */
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-    const store = (team) => env.STORE.get(env.STORE.idFromName(team));
-
-    if (url.pathname === '/status.json' && request.method === 'GET') {
-      const teams = teamsOf(env); const team = url.searchParams.get('team') || Object.keys(teams)[0] || 'default';
-      if (!(team in teams)) return json({ error: 'unknown team' }, 404, CORS);
-      const d = await (await store(team).fetch('https://do/get')).json();
-      const now = Date.now();
-      return json({ updatedAt: new Date(d.heartbeatAt || now).toISOString(), lastReportAt: d.lastReportAt ? new Date(d.lastReportAt).toISOString() : null, team, usage: d.usage, bots: d.bots }, 200, CORS);
-    }
-
-    if ((url.pathname === '/status' || url.pathname === '/usage') && request.method === 'POST') {
-      const auth = request.headers.get('authorization') || ''; const key = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-      const team = key ? teamForKey(env, key) : null;
-      if (!team) return json({ error: 'bad or missing key' }, 401);
-      let body; try { body = await request.json(); } catch { return json({ error: 'body must be JSON' }, 400); }
-      if (url.pathname === '/usage') {
-        const p = Number(body.percentLeft); if (!(p >= 0 && p <= 100)) return json({ error: 'percentLeft must be 0-100' }, 400);
-        const r = body.resetsAt ? new Date(body.resetsAt) : null; if (r && isNaN(r)) return json({ error: 'resetsAt must be a date' }, 400);
-        return await store(team).fetch('https://do/usage', { method: 'POST', body: JSON.stringify({ percentLeft: p, resetsAt: r ? r.toISOString() : null }) });
-      }
-      if (!checkId(body.id)) return json({ error: 'id must be 1-64 letters, numbers, dot, dash or underscore' }, 400);
-      if (!STATES.includes(body.state)) return json({ error: 'state must be one of ' + STATES.join(', ') }, 400);
-      const c = checkLine(body.line == null ? '' : body.line); if (c.error) return json({ error: c.error }, 400);
-      if (body.handoffTo != null && !checkId(body.handoffTo)) return json({ error: 'handoffTo must be a bot id' }, 400);
-      const state = body.state === 'done' ? 'idle' : body.state;
-      return await store(team).fetch('https://do/put', { method: 'POST', body: JSON.stringify({ id: body.id, state, line: c.line, handoffTo: body.handoffTo || null }) });
-    }
-    return new Response('virtual-office-status: GET /status.json, POST /status\n', { status: 200, headers: { 'content-type': 'text/plain' } });
+    if (url.pathname === '/status.json' && request.method === 'GET') return getStatus(url, env);
+    if (url.pathname === '/status' && request.method === 'POST') return postStatus(request, env);
+    return new Response('virtual-office-status: GET /status.json, POST /status\n', { status: url.pathname === '/' ? 200 : 404, headers: { 'content-type': 'text/plain' } });
   },
-  async scheduled(event, env, ctx) {
-    for (const team of Object.keys(teamsOf(env))) ctx.waitUntil(env.STORE.get(env.STORE.idFromName(team)).fetch('https://do/heartbeat', { method: 'POST' }));
+  /** @param {ScheduledController} _controller @param {Env} env @param {ExecutionContext} ctx */
+  async scheduled(_controller, env, ctx) {
+    const now = Date.now();
+    for (const team of Object.keys(TEAM_BOTS)) ctx.waitUntil(env.STORE.get(env.STORE.idFromName(team)).heartbeat(TEAM_BOTS[team], now));
   },
 };
