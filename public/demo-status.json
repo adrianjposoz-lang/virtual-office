@@ -1,13 +1,9 @@
 {
-  "usage": {
-    "percentLeft": 62,
-    "resetsAt": "2026-12-20T05:31:34.547Z"
-  },
   "bots": [
     {
       "id": "grace",
       "state": "working",
-      "line": "Reviewing today's priorities"
+      "line": "Routing today's priorities"
     },
     {
       "id": "nora",
@@ -20,20 +16,29 @@
       "line": "Building the pull request"
     },
     {
-      "id": "qa",
+      "id": "tinkabot",
       "state": "error",
       "line": "Connector lost its login"
     },
     {
-      "id": "uw",
+      "id": "sora",
       "state": "working",
-      "line": "Checking loan file conditions"
+      "line": "Building a calendar workflow"
     },
     {
-      "id": "terms",
+      "id": "claire",
+      "state": "working",
+      "line": "Drafting an email for approval"
+    },
+    {
+      "id": "camp",
+      "state": "working",
+      "line": "Reviewing ad results"
+    },
+    {
+      "id": "photo",
       "state": "idle",
-      "line": "Done: term sheet drafted",
-      "handoffTo": "grace"
+      "line": "Done: collage finished"
     }
   ]
 }

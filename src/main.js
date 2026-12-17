@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { TEAM, DEPARTMENTS } from './team.js';
+import { TEAM } from './team.js';
 import { buildOffice } from './office.js';
 import { Bot } from './bot.js';
+import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
+const DEFAULT_FEED = 'https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json';
+const feedUrl = params.get('demo') === '1' ? null : (params.get('feed') || DEFAULT_FEED);
+const phone = () => innerWidth < 700;
 
 // ---------- renderer / camera
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -15,86 +19,122 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.5, 200);
-function frameCamera() { const wide = innerWidth / innerHeight; const k = wide < 1 ? 1.7 / wide : Math.max(1, 1.7 / wide + 0.1) * 1.1; camera.position.set(0, 27 * k, 33 * k); }
-frameCamera(); camera.lookAt(0, 0, 0);
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.5, 300);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0, 0); controls.maxPolarAngle = Math.PI / 2.2; controls.minDistance = 8; controls.maxDistance = 190; controls.enableDamping = true; controls.update();
+controls.maxPolarAngle = Math.PI / 2.2; controls.minDistance = 8; controls.maxDistance = 200; controls.enableDamping = true;
+function frameCamera() {
+  const aspect = innerWidth / innerHeight, k = Math.tan(THREE.MathUtils.degToRad(19));
+  let target, dist;
+  if (phone() && aspect < 1) { target = new THREE.Vector3(-5, 0, -7); dist = 9.5 / (k * aspect); }   // closer: desks fill the screen, drag to look around
+  else { target = new THREE.Vector3(0, 0, 0); dist = Math.max(35 / (k * aspect), 50); }
+  const tilt = (phone() && aspect < 1) ? [0.78, 0.63] : [0.6, 0.8]; camera.position.copy(target).add(new THREE.Vector3(0, tilt[0] * dist, tilt[1] * dist)); controls.target.copy(target); camera.lookAt(target); controls.update();
+}
+frameCamera();
+if (params.get('cam')) { const c = params.get('cam').split(',').map(Number); if (c.length === 6) { camera.position.set(c[0], c[1], c[2]); controls.target.set(c[3], c[4], c[5]); controls.update(); } }
 
 const office = buildOffice(scene);
 office.setNight(false);
 
 // ---------- bots
 const bots = TEAM.map((t, i) => new Bot(t, scene, i)); Bot.all = bots;
-const byKey = {}; for (const b of bots) { byKey[b.info.id] = b; byKey[b.info.name.toLowerCase()] = b; }
+const byKey = {}; for (const b of bots) { byKey[b.info.id.toLowerCase()] = b; byKey[b.info.name.toLowerCase()] = b; byKey[b.info.tag.toLowerCase()] = b; }
 
-// ---------- feed log
-const logLines = [];
-function log(bot, text, sim) {
-  const t = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  logLines.unshift('<div class="e"><span style="opacity:.55">' + t + '</span> <b>' + bot.info.name + '</b>' + (sim ? ' <i style="opacity:.6">(sim)</i>' : '') + ': ' + text.replace(/</g, '&lt;') + '</div>');
-  if (logLines.length > 40) logLines.pop();
-  $('feedlist').innerHTML = logLines.join('');
+// ---------- time helpers (Central Time)
+const fmtCT = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }) + ' CT';
+function afterHours() { const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hour12: false })) % 24; return h < 7 || h >= 22; }
+
+// ---------- feed log (plain text only)
+const feedEl = $('feedlist');
+function log(bot, text, tag) {
+  const d = document.createElement('div'); d.className = 'e';
+  const t = document.createElement('span'); t.style.opacity = '.55'; t.textContent = new Date().toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }) + ' ';
+  const n = document.createElement('b'); n.textContent = bot.info.name;
+  d.append(t, n, document.createTextNode((tag ? ' (' + tag + ')' : '') + ': ' + text));
+  feedEl.prepend(d); while (feedEl.children.length > 40) feedEl.lastChild.remove();
 }
+$('feed').querySelector('h4').onclick = () => { feedEl.style.display = feedEl.style.display === 'none' ? 'block' : 'none'; };
+if (phone()) feedEl.style.display = 'none';
 
-// ---------- status handling (the only way a bot's state changes)
-function setStatus(bot, target, ev, sim) {
-  const state = ['working', 'idle', 'waiting', 'error', 'done'].includes(ev.state) ? ev.state : 'idle';
+// ---------- status handling: only the state and the short line are ever read from a report
+const STATES = ['working', 'idle', 'waiting', 'error', 'done'];
+function setStatus(bot, target, ev, tag, silent) {
+  const state = STATES.includes(ev.state) ? ev.state : 'idle';
   const s = state === 'done' ? 'idle' : state;
-  const changed = target.state !== s || target.line !== ev.line || target.updatedAt !== ev.updatedAt;
-  target.state = s; target.line = (ev.line || '').slice(0, 90); target.updatedAt = ev.updatedAt ? Date.parse(ev.updatedAt) : Date.now();
-  if (!changed) return;
-  const h = ev.handoffTo && byKey[String(ev.handoffTo).toLowerCase()];
-  if (h && h !== bot) target.pendingHandoff = h.info.id;
-  log(bot, (state === 'done' ? 'Done. ' : '') + (target.line || s) + (h && h !== bot ? ' \u2192 hands off to ' + h.info.name : ''), sim);
+  const line = String(ev.line == null ? '' : ev.line).slice(0, 90);
+  const changed = target.state !== s || target.line !== line;
+  target.state = s; target.line = line; target.updatedAt = ev.updatedAt || Date.now();
+  if (changed && !silent) log(bot, (state === 'done' ? 'Done. ' : '') + (line || s), tag);
 }
 
-// ---------- live feed: ?feed=URL  (see README for the JSON format)
-const feedUrl = params.get('feed');
-let feedFails = 0, lastFeedChange = Date.now(), usageLive = null;
+// ---------- modes: 'demo' (not connected), 'live' (real feed), plus the Simulate Work overlay
+let feedMode = 'demo', feedUpdatedAt = null, firstLive = true;
+const sim = { on: false };
+function applyMode() { for (const b of bots) b.simulating = feedMode === 'demo' || sim.on; }
+
 async function pollFeed() {
+  if (!feedUrl) return;
   try {
-    const r = await fetch(feedUrl, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status);
-    const j = await r.json(); feedFails = 0;
-    for (const e of j.bots || []) { const b = byKey[String(e.id || e.name || '').toLowerCase()]; if (!b) continue; const before = b.live.updatedAt + b.live.state + b.live.line; setStatus(b, b.live, e, false); if (before !== b.live.updatedAt + b.live.state + b.live.line) lastFeedChange = Date.now(); }
-    if (j.usage && typeof j.usage.percentLeft === 'number') { usageLive = j.usage; if (!sim.on) office.drawUsage(usageLive); }
-  } catch (e) { feedFails++; }
+    const url = feedUrl + (feedUrl.includes('?') ? '&' : '?') + 't=' + Date.now();
+    const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(String(r.status));
+    const j = await r.json(); if (!j || !Array.isArray(j.bots)) throw new Error('bad format');
+    const wasDemo = feedMode === 'demo';
+    feedMode = 'live'; feedUpdatedAt = Date.parse(j.updatedAt) || feedUpdatedAt || Date.now();
+    const seen = new Set();
+    for (const e of j.bots) { const b = byKey[String(e.id || '').toLowerCase()] || byKey[String(e.name || '').toLowerCase()]; if (!b) continue; seen.add(b); setStatus(b, b.live, { state: e.state, line: e.line, updatedAt: feedUpdatedAt }, null, firstLive); }
+    for (const b of bots) if (!seen.has(b) && firstLive) setStatus(b, b.live, { state: 'idle', line: 'No report yet' }, null, true);
+    applyMode();
+    if (firstLive || wasDemo) { for (const b of bots) b.snap(); firstLive = false; }
+    updateNote();
+  } catch (e) { /* no feed yet or offline: stay as we are (demo look until the first good report) */ }
 }
-if (feedUrl) { pollFeed(); setInterval(pollFeed, 15000); }
+if (feedUrl) { pollFeed(); setInterval(pollFeed, 60000); }
 
-// ---------- Simulate Work (browser only, never touches the live data)
-const LINES = ['Reviewing a loan file', 'Drafting a short summary', 'Checking lender conditions', 'Running tests', 'Updating the pipeline', 'Preparing a draft for approval', 'Syncing the calendar', 'Cleaning up notes'];
-const sim = { on: false, timer: null };
+// ---------- demo / Simulate Work: mostly seated and typing, now and then someone gets up for a short trip
+const WORK = ['Reviewing a loan file', 'Drafting a short summary', 'Checking lender conditions', 'Running tests', 'Updating the pipeline', 'Preparing a draft for approval', 'Syncing the calendar', 'Cleaning up notes'];
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
-function simTick() {
-  const now = Date.now();
-  for (const b of bots) {
-    if (b.nextSim && b.nextSim > now) continue;
-    b.nextSim = now + 3500 + Math.random() * 6000;
-    const s = b.sim.state, r = Math.random(), ev = { updatedAt: new Date().toISOString() };
-    if (s === 'idle') { if (r < 0.7) setStatus(b, b.sim, { ...ev, state: 'working', line: pick(LINES) }, true); }
-    else if (s === 'working') {
-      if (r < 0.35) setStatus(b, b.sim, { ...ev, state: 'working', line: pick(LINES) }, true);
-      else if (r < 0.5) setStatus(b, b.sim, { ...ev, state: 'waiting', line: 'Needs your OK before sending' }, true);
-      else if (r < 0.58) setStatus(b, b.sim, { ...ev, state: 'error', line: 'A connector lost its login' }, true);
-      else { const others = bots.filter((o) => o !== b); setStatus(b, b.sim, { ...ev, state: 'done', line: 'Finished the task', handoffTo: Math.random() < 0.6 ? pick(others).info.id : undefined }, true); }
-    } else if (s === 'waiting' || s === 'error') { if (r < 0.6) setStatus(b, b.sim, { ...ev, state: 'working', line: s === 'waiting' ? 'Got the OK, continuing' : 'Retrying' }, true); }
+const IDLE_AT_START = [3, 8, 13, 18];           // these sit on the lounge sofas in the demo view
+let nextAmbient = 0;
+function seedDemo() {
+  bots.forEach((b, i) => { const idle = IDLE_AT_START.includes(i); setStatus(b, b.sim, { state: idle ? 'idle' : 'working', line: idle ? 'Resting' : pick(WORK) }, null, true); b.sim.revertAt = 0; b.snap(); });
+}
+const seated = (b) => b.sim.state === 'working' && !b.busy && b.atDesk;
+function ambientTick() {
+  if (!(feedMode === 'demo' || sim.on)) return;
+  const now = Date.now(), fast = sim.on;
+  for (const b of bots) if (b.sim.revertAt && now >= b.sim.revertAt) { b.sim.revertAt = 0; setStatus(b, b.sim, { state: 'working', line: b.sim.state === 'waiting' ? 'Got the OK, continuing' : 'Retrying' }, 'demo'); }
+  if (now < nextAmbient) return;
+  const away = bots.filter((b) => b.busy || b.sim.state === 'waiting').length;
+  if (away >= (fast ? 3 : 2)) return;
+  nextAmbient = now + (fast ? 2200 + Math.random() * 2500 : 5500 + Math.random() * 6000);
+  const ready = bots.filter(seated); if (ready.length < 4) return;
+  const b = pick(ready), r = Math.random();
+  if (r < 0.28) { const others = ready.filter((o) => o !== b); const o = pick(others); b.startExcursion('handoff', desks[o.info.id].stand, 2.4, true); log(b, 'Handing work to ' + o.info.name, 'demo'); }
+  else if (r < 0.46) { b.startExcursion('coffee', breakSlots[b.index % breakSlots.length], 5, false); log(b, 'Grabbing a coffee', 'demo'); }
+  else if (r < 0.58) { b.startExcursion('lounge', loungeSeats[b.index], 9, false); log(b, 'Taking a short break', 'demo'); }
+  else if (r < 0.68) { b.startExcursion('research', researchSlots[b.index % researchSlots.length], 5, false); log(b, 'Checking the research screens', 'demo'); }
+  else if (r < 0.8) { setStatus(b, b.sim, { state: 'waiting', line: 'Needs your OK before sending' }, 'demo'); b.sim.revertAt = now + 14000; }
+  else if (r < 0.88) { setStatus(b, b.sim, { state: 'error', line: 'A connector lost its login' }, 'demo'); b.sim.revertAt = now + 10000; }
+  else {   // swap: someone heads to the lounge sofas for the day, or a rested one comes back to work
+    const idleBots = bots.filter((o) => o.sim.state === 'idle' && !o.busy);
+    if (idleBots.length >= 4) { const w = pick(idleBots); setStatus(w, w.sim, { state: 'working', line: pick(WORK) }, 'demo'); }
+    else setStatus(b, b.sim, { state: 'idle', line: 'Done for now' }, 'demo');
   }
-  const used = Math.max(5, 62 - Math.floor((now - sim.start) / 4000)); office.drawUsage({ percentLeft: used, resetsAt: new Date(now + 3 * 864e5).toISOString(), sim: true });
 }
-function startSim() {
-  sim.on = true; sim.start = Date.now(); for (const b of bots) { b.simulating = true; b.sim = { state: 'idle', line: 'Resting', updatedAt: null }; b.nextSim = Date.now() + Math.random() * 2500; b.state = undefined; }
-  sim.timer = setInterval(simTick, 700); simTick(); $('sim').style.display = 'block'; $('bSim').textContent = 'Stop Simulation'; $('bSim').classList.add('on'); updateNote();
-}
-function stopSim() {
-  sim.on = false; clearInterval(sim.timer); for (const b of bots) { b.simulating = false; b.handoff = null; b.envelope.visible = false; }
-  office.drawUsage(usageLive); $('sim').style.display = 'none'; $('bSim').textContent = 'Simulate Work'; $('bSim').classList.remove('on'); updateNote();
-}
+setInterval(ambientTick, 1000);
+applyMode(); seedDemo();
+
+function startSim() { sim.on = true; applyMode(); nextAmbient = 0; $('sim').style.display = 'block'; $('bSim').textContent = 'Stop Simulation'; $('bSim').classList.add('on'); for (const b of bots) if (feedMode === 'live') { b.sim = { state: 'idle', line: 'Resting', updatedAt: null }; } if (feedMode === 'live') { seedDemo(); } updateNote(); }
+function stopSim() { sim.on = false; applyMode(); for (const b of bots) { b.exc = null; b.envelope.visible = false; if (feedMode === 'live') b.snap(); } $('sim').style.display = 'none'; $('bSim').textContent = 'Simulate Work'; $('bSim').classList.remove('on'); updateNote(); }
 $('bSim').onclick = () => (sim.on ? stopSim() : startSim());
+
+// ---------- labels
 function updateNote() {
-  $('note').textContent = sim.on ? 'Demo day running in your browser only. Nothing here is real.' : feedUrl ? 'Showing what your bots report (feed: ' + feedUrl + ').' : 'No live feed connected, so everyone rests in the lounge. Press Simulate Work for a demo, or add ?feed=URL (see the README).';
+  const n = $('note'); n.className = '';
+  if (sim.on) n.textContent = 'Simulation: runs in your browser only. Nothing here is real.';
+  else if (feedMode === 'live') { n.className = 'live'; n.textContent = (feedStale() ? 'Last update: ' : 'LIVE \u00b7 updated ') + (feedUpdatedAt ? fmtCT(feedUpdatedAt) : '(time unknown)'); }
+  else { n.className = 'demo'; n.textContent = 'DEMO VIEW \u00b7 not connected. Nothing here is real yet.'; }
 }
-updateNote();
+const feedStale = () => feedMode === 'live' && feedUpdatedAt && Date.now() - feedUpdatedAt > 60 * 60 * 1000;
 
 // ---------- day / night, camera lock
 let night = false;
@@ -104,42 +144,50 @@ $('bLock').onclick = () => { controls.enabled = !controls.enabled; $('bLock').te
 
 // ---------- name tags + hover card
 const tagLayer = $('tags');
-for (const b of bots) { const d = document.createElement('div'); d.className = 'tag'; d.textContent = b.info.tag || b.info.name.split(' ')[0]; tagLayer.appendChild(d); b.tag = d; }
-const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(); let hovered = null;
-function ago(ms) { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m + ' min ago'; }
+const SHORT = { 'Eng Lead': 'Eng', 'Audit Eng': 'Audit', 'dr eggbot': 'eggbot', 'GHL Audit': 'GHL', 'Marketing': 'Mktg', 'Ad Watch': 'Ads', 'Campaign': 'Camp', 'Listings': 'List', 'Cloud PC': 'CloudPC', 'Track Rec': 'Track' };
+for (const b of bots) { const d = document.createElement('div'); d.className = 'tag'; d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag; tagLayer.appendChild(d); b.tag = d; }
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+const ago = (ms) => { if (!ms) return 'no report yet'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m + ' min ago'; };
 function showCard(b, x, y) {
-  const c = $('card'), s = b.status;
-  c.innerHTML = '<b>' + b.info.name + '</b><br><span style="opacity:.7">' + b.info.role + ' \u00b7 ' + DEPARTMENTS[b.info.dept].name.toLowerCase() + '</span><br>Status: <b>' + s.state + '</b><br>' + (s.line ? s.line.replace(/</g, '&lt;') : '') + '<br><span style="opacity:.6">Last report: ' + ago(s.updatedAt) + '</span>';
-  c.style.display = 'block'; c.style.left = Math.min(x + 14, innerWidth - 250) + 'px'; c.style.top = Math.min(y + 14, innerHeight - 140) + 'px';
+  const c = $('card'), s = b.status; c.textContent = '';
+  const mk = (tag, text, style) => { const e = document.createElement(tag); e.textContent = text; if (style) e.style.cssText = style; return e; };
+  c.append(mk('b', b.info.name), document.createElement('br'), mk('span', b.info.role, 'opacity:.7'), document.createElement('br'),
+    document.createTextNode('Status: '), mk('b', s.state), document.createElement('br'), document.createTextNode(s.line || ''), document.createElement('br'),
+    mk('span', (b.simulating ? 'Demo data' : 'Last update: ' + ago(feedUpdatedAt)), 'opacity:.6'));
+  c.style.display = 'block'; c.style.left = Math.max(4, Math.min(x + 14, innerWidth - 240)) + 'px'; c.style.top = Math.max(4, Math.min(y + 14, innerHeight - 150)) + 'px';
 }
 function pointerAt(ev) {
   ptr.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ptr, camera);
-  const hits = ray.intersectObjects(bots.map((b) => b.group), true); const hit = hits.find((h) => h.object.userData.botId);
-  hovered = hit ? byKey[hit.object.userData.botId] : null;
+  const hit = ray.intersectObjects(bots.map((b) => b.group), true).find((h) => h.object.userData.botId);
+  const hovered = hit ? bots.find((b) => b.info.id === hit.object.userData.botId) : null;
   if (hovered) showCard(hovered, ev.clientX, ev.clientY); else $('card').style.display = 'none';
 }
 renderer.domElement.addEventListener('pointermove', pointerAt);
 renderer.domElement.addEventListener('pointerdown', pointerAt);
 
 // ---------- loop
-const clock = new THREE.Clock(); const v = new THREE.Vector3();
+const clock = new THREE.Clock(); const v = new THREE.Vector3(); let boardKey = '', noteT = 0;
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1), now = performance.now();
   for (const u of office.updaters) u(dt, now);
-  const stale = Date.now() - 10 * 60 * 1000;
+  const counts = { working: 0, waiting: 0, error: 0, idle: 0 };
   for (const b of bots) {
-    if (!b.simulating && b.live.state === 'working' && b.live.updatedAt && b.live.updatedAt < stale) { b.live.state = 'idle'; b.live.line = 'Quiet for 10+ min, so back to idle'; }
-    b.update(dt);
-    const lit = b.status.state === 'working' && b.sitting && !b.moving; office.monitors[b.info.id].emissiveIntensity = lit ? 1.0 : 0;
-    v.set(b.x, 2.75, b.z).project(camera); const vis = v.z < 1;
+    b.update(dt); counts[b.status.state] = (counts[b.status.state] || 0) + 1;
+    office.monitors[b.info.id].emissiveIntensity = b.atDesk && b.status.state === 'working' ? 1.1 : 0;
+    v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1;
     b.tag.style.display = vis ? 'block' : 'none'; b.tag.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; b.tag.style.top = (-v.y * 0.5 + 0.5) * innerHeight + 'px';
   }
-  const warn = $('warn'); let w = '';
-  if (feedUrl && feedFails >= 3) w = 'Feed unreachable'; else if (feedUrl && Date.now() - lastFeedChange > 45 * 60 * 1000) w = 'No reports for 45+ minutes';
-  warn.style.display = w && !sim.on ? 'block' : 'none'; warn.textContent = w;
+  noteT += dt;
+  if (noteT > 1) {
+    noteT = 0; updateNote();
+    const w = $('warn'); const stale = feedStale() && !sim.on;
+    w.style.display = stale && afterHours() ? 'block' : 'none'; w.textContent = 'After hours';
+    const footer = sim.on ? 'SIMULATION' : feedMode === 'live' ? (stale ? 'Last update: ' + fmtCT(feedUpdatedAt) : 'LIVE \u00b7 updated ' + (feedUpdatedAt ? fmtCT(feedUpdatedAt) : '')) : 'DEMO \u00b7 NOT CONNECTED';
+    const key = JSON.stringify([counts, footer]); if (key !== boardKey) { boardKey = key; office.drawBoard({ counts, footer, tone: sim.on ? '#c98a1b' : feedMode === 'live' ? '#4e9a6a' : '#9fb0c4' }); }
+  }
   controls.update(); renderer.render(scene, camera); requestAnimationFrame(frame);
 }
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
-window.__office = { bots, startSim, stopSim, setStatus: (id, ev) => setStatus(byKey[id], byKey[id].live, ev, false) };
-frame();
+window.__office = { bots, startSim, stopSim, mode: () => feedMode, errors: [] };
+updateNote(); frame();
 if (params.get('simulate') === '1') startSim();

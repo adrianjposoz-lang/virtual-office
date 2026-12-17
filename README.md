@@ -1,6 +1,6 @@
 # Virtual Office
 
-A live 3D office for your team of AI bots. Each bot is a little blocky person. When a bot is working it walks to its desk. When it is idle it sits in the lounge. When it needs you it sits on the **Waiting on you** bench with an amber **!**. When something breaks it gets a red **x**. When it hands work to another bot it carries an envelope over to that bot's desk.
+A live 3D office for Adrian's team of Grok Bots. Each bot is a little person at a desk. Working bots sit and type at a glowing monitor. Idle bots rest on the lounge sofas. A bot that needs you waits on the bench with an amber **!**. A bot with an error gets a red **x**. Hover or tap a bot for its status card.
 
 Inspired by Dallas's post and prompt, and the video that explains it:
 
@@ -8,15 +8,43 @@ Inspired by Dallas's post and prompt, and the video that explains it:
 - The prompt he shared: https://x.com/dallastesla/status/2115607362220253589
 - Video: https://youtu.be/rQmu_PxHtkI
 
-This is a free, no-account version of that idea. It runs in your browser. No keys, no paid services.
+**Live page:** https://adrianjposoz-lang.github.io/virtual-office/
 
 ## Try it (no install)
 
-1. Open the live page: **https://adrianjposoz-lang.github.io/virtual-office/**
-2. Click **Simulate Work** at the bottom. The bots run a pretend busy day.
-3. Hover (or tap) any bot to see its status card. Drag to turn the camera, scroll to zoom.
+1. Open the live page.
+2. Hover (or tap) any bot to see what it is doing. Drag to turn the camera. Pinch or scroll to zoom.
+3. Press **Simulate Work** for a busier demo day.
 
-Direct demo link: **https://adrianjposoz-lang.github.io/virtual-office/?simulate=1**
+## Three modes (always labelled on screen)
+
+- **LIVE**: the status file is reachable. The office shows only the **state** and the **short line** each bot reported. The top-left label says "LIVE · updated <time> CT".
+- **DEMO VIEW · not connected**: no status file yet. Bots sit at their desks and now and then one gets up for coffee or a hand-off. This is fake and says so.
+- **SIMULATION**: the Simulate Work button. Browser only. Never touches real data.
+
+## How the real data gets in
+
+A scheduled job writes `status.json` to a separate branch called `status` (so updating it never redeploys the site). The page reads it from:
+
+`https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json`
+
+and checks again every 60 seconds. Format:
+
+```json
+{
+  "updatedAt": "2026-12-17T14:30:00Z",
+  "bots": [
+    { "id": "13cc608f-5a27-4c98-83d4-96e965ad4472", "state": "working", "line": "Routing today's priorities" }
+  ]
+}
+```
+
+- `id` is the bot's Grok Bot agent id (see `src/team.js`). `state` is `working`, `idle`, `waiting`, `error` or `done` (done shows as idle).
+- Only `state` and `line` (90 characters max) are shown. Everything else in the file is ignored.
+- Keep lines short and generic. No private details. The branch is public.
+- A bot stays in its state until the next report. If the file is more than 60 minutes old, the label changes to "Last update: <time> CT". Between 10 PM and 7 AM CT it also says "After hours".
+- If the file can't be loaded, the page shows the DEMO VIEW.
+- To test with another file: `?feed=./demo-status.json`. To force the demo view: `?demo=1`.
 
 ## Run it on your computer
 
@@ -25,51 +53,10 @@ npm install
 npm run dev
 ```
 
-Then open the address it prints (usually http://localhost:5173).
-
-## What is real and what is a demo
-
-- **Nothing is invented.** With no feed connected, every bot rests in the lounge and the wall board says "No reading yet".
-- **Simulate Work** is a demo day that runs only in your browser. It shows a **SIMULATION** label and never touches real data.
-- The research-room screens and server lights are just decoration.
-
-## Connect your real bots (optional)
-
-Point the office at any web address that returns JSON like this (it is checked every 15 seconds):
-
-```json
-{
-  "usage": { "percentLeft": 62, "resetsAt": "2026-12-20T15:00:00Z" },
-  "bots": [
-    { "id": "grace", "state": "working", "line": "Reviewing today's priorities" },
-    { "id": "nora",  "state": "waiting", "line": "Needs your OK before changing mailboxes" },
-    { "id": "terms", "state": "done",    "line": "Term sheet drafted", "handoffTo": "grace", "updatedAt": "2026-12-16T21:00:00Z" }
-  ]
-}
-```
-
-- `state` is one of: `working`, `idle`, `waiting`, `error`, `done`.
-- `id` matches the ids in `src/team.js`. `handoffTo` is another bot's id.
-- `updatedAt` is optional. A "working" bot with no new report for 10 minutes goes back to idle. If the feed fails or stays quiet for 45+ minutes, a red warning shows.
-- Open the office with `?feed=https://your-address/status.json`. There is a sample at `public/demo-status.json`: try `?feed=./demo-status.json`.
-- Keep status lines short and generic. Do not put private details in them.
-- If the feed is public, anyone with the link can see it. Put it somewhere private.
-
-Your bots (or a tiny Cloudflare Worker, like in the video) need to publish that JSON. That part is not included yet.
-
 ## Make it your team
 
-Edit `src/team.js`: names, roles, departments and colors. The office has four department zones with three desks each, plus the lead's glass corner office.
-
-## Other options
-
-- `?night=1` night mode, or use the Night button. **Lock camera** freezes the view.
-- Deploy: push to GitHub and turn on Settings > Pages > Source: **GitHub Actions**. The included workflow builds and publishes it.
+Edit `src/team.js`: names, roles, departments, ids and looks (hair, skin, outfit). Desks and sofas follow automatically. Other options: `?night=1`, `?simulate=1`.
 
 ## Built with
 
-Vite and Three.js (MIT). License: MIT.
-
-## Not built yet
-
-Cloudflare Worker and password lock, the usage reading filled automatically, bots walking over to coordinate with each other (only hand-offs are shown), lunch breaks and decorations, and bot-side reporting scripts.
+Vite and Three.js (MIT). License: MIT. Pushing to `main` deploys to GitHub Pages through `.github/workflows/pages.yml`.
