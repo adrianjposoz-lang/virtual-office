@@ -12,11 +12,11 @@ This is a free, no-account version of that idea. It runs in your browser. No key
 
 ## Try it (no install)
 
-1. Open the live page: **LIVE_URL**
+1. Open the live page: **https://adrianjposoz-lang.github.io/virtual-office/**
 2. Click **Simulate Work** at the bottom. The bots run a pretend busy day.
 3. Hover (or tap) any bot to see its status card. Drag to turn the camera, scroll to zoom.
 
-Direct demo link: **LIVE_URL?simulate=1**
+Direct demo link: **https://adrianjposoz-lang.github.io/virtual-office/?simulate=1**
 
 ## Run it on your computer
 
