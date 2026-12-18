@@ -110,7 +110,8 @@ export class PresenceStore extends DurableObject {
     this.ctx.storage.transactionSync(() => {
       const [key, entry] = [...tokenCache].at(-1) ?? [];
       const token = entry ? JSON.stringify({ key, ...entry }) : null;
-      if (token !== stored) {
+      // A slower overlapping poll must not replace the token a newer one already stored.
+      if (token !== stored && getMeta(sql, 'graph_token') === stored) {
         if (token === null) sql.exec("DELETE FROM meta WHERE key = 'graph_token'");
         else sql.exec("INSERT OR REPLACE INTO meta VALUES ('graph_token', ?)", token);
       }
@@ -124,11 +125,13 @@ export class PresenceStore extends DurableObject {
         if (prev !== null && now - prev > STALE_AFTER_MS) {
           for (const r of /** @type {Array<{ user_id: string }>} */ (sql.exec("SELECT user_id FROM latest WHERE code != 'offline'").toArray())) write(r.user_id, 'offline', prev);
         }
-        // Only failedUserIds are unknown: anyone else a successful poll leaves out is offline, as PresenceUnknown is.
-        const reported = new Set([...presences.map((p) => p.userId), ...failedUserIds]);
-        const omitted = userIds.filter((id) => !reported.has(id)).map((userId) => ({ userId, code: /** @type {PresenceCode} */ ('offline') }));
+        // Only failedUserIds are unknown: anyone else a successful poll leaves out is offline, as PresenceUnknown is, and
+        // so is anyone taken off the roster, so a later re-add doesn't carry their old code across the gap.
         const latest = /** @type {Array<{ user_id: string, code: PresenceCode }>} */ (sql.exec('SELECT user_id, code FROM latest').toArray());
-        const { transitions } = recordTransitions(new Map(latest.map((r) => [r.user_id, r.code])), [...presences, ...omitted], iso(now));
+        const reported = new Set([...presences.map((p) => p.userId), ...failedUserIds]);
+        const gone = [...userIds.filter((id) => !reported.has(id)), ...latest.map((r) => r.user_id).filter((id) => !userIds.includes(id))];
+        const offline = gone.map((userId) => ({ userId, code: /** @type {PresenceCode} */ ('offline') }));
+        const { transitions } = recordTransitions(new Map(latest.map((r) => [r.user_id, r.code])), [...presences, ...offline], iso(now));
         for (const t of transitions) write(t.userId, t.code, now);
         sql.exec("INSERT OR REPLACE INTO meta VALUES ('polled_at', ?)", String(now));
         changed = transitions.length;

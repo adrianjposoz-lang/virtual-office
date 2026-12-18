@@ -143,6 +143,31 @@ describe('staff poll', () => {
     expect((await getJson('/api/staff/status')).updatedAt).toBe(iso(t));
   });
 
+  it('keeps the newer token when a slower overlapping poll finishes last', async () => {
+    let tokens = 0, polls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith('https://login.microsoftonline.com/')) return Response.json({ access_token: `fake-token-${++tokens}`, expires_in: 3600 });
+      if (++polls === 1) await new Promise((r) => setTimeout(r, 100));
+      return Response.json({ value: [presence(1, 'Available')] });
+    });
+    const t = Date.now(), slow = tick(t);
+    await new Promise((r) => setTimeout(r, 30));
+    await tick(t + 2 * MIN);
+    await slow;
+    expect(JSON.parse(String((await dump()).meta.find((r) => r.key === 'graph_token')?.value)).token).toBe('fake-token-2');
+  });
+
+  it('records someone taken off the roster as offline, so a re-add carries nothing across the gap', async () => {
+    const { graph } = mockGraph([presence(1, 'Available'), presence(2, 'Busy', 'InAMeeting'), presence(3, 'Away')]);
+    const t = Date.now() - 4 * MIN, without = { ...staffEnv, STAFF_ROSTER_JSON: JSON.stringify(ROSTER.filter((p) => p.id !== guid(2))) };
+    await tick(t);
+    graph.reply = [presence(1, 'Available'), presence(3, 'Away')];
+    await tick(t + 2 * MIN, without);
+    await tick(t + 4 * MIN, without);
+    expect((await dump()).transitions.slice(3)).toEqual([{ user_id: guid(2), code: 'offline', changed_at: t + 2 * MIN }]);
+  });
+
   it('records anyone a successful poll leaves out as offline, once', async () => {
     const { graph } = mockGraph([presence(1, 'Available'), presence(2, 'Busy')]);
     const t = Date.now() - 4 * MIN;
