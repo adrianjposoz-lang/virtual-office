@@ -23,6 +23,8 @@ const staffDay = (day, r) => ({ day, firstSeenAt: r?.firstSeenAt ?? null, lastSe
 
 /** A day is closed this long after the next one starts, so a slow last poll still lands in it. */
 const CLOSE_GRACE_MS = 10 * 60_000;
+/** Five missed polls. Nothing is known across a longer gap, so everyone still online is offline from the poll before it. */
+const STALE_AFTER_MS = 10 * 60_000;
 
 /**
  * The same rule as pruneTransitions: keep RETENTION_DAYS local days, today included. Each user's newest older row is
@@ -109,14 +111,19 @@ export class PresenceStore extends DurableObject {
         if (token === null) sql.exec("DELETE FROM meta WHERE key = 'graph_token'");
         else sql.exec("INSERT OR REPLACE INTO meta VALUES ('graph_token', ?)", token);
       }
+      const prev = polledAt(sql);
       // A tick that finishes after a newer one must not overwrite the newer data.
-      if (presences.length > 0 && now > Number(getMeta(sql, 'polled_at'))) {
+      if (presences.length > 0 && now > (prev ?? 0)) {
+        const write = (/** @type {string} */ id, /** @type {PresenceCode} */ code, /** @type {number} */ at) => {
+          sql.exec('INSERT INTO transitions VALUES (?, ?, ?)', id, code, at);
+          sql.exec('INSERT OR REPLACE INTO latest VALUES (?, ?, ?)', id, code, at);
+        };
+        if (prev !== null && now - prev > STALE_AFTER_MS) {
+          for (const r of /** @type {Array<{ user_id: string }>} */ (sql.exec("SELECT user_id FROM latest WHERE code != 'offline'").toArray())) write(r.user_id, 'offline', prev);
+        }
         const latest = /** @type {Array<{ user_id: string, code: PresenceCode }>} */ (sql.exec('SELECT user_id, code FROM latest').toArray());
         const { transitions } = recordTransitions(new Map(latest.map((r) => [r.user_id, r.code])), presences, iso(now));
-        for (const t of transitions) {
-          sql.exec('INSERT INTO transitions VALUES (?, ?, ?)', t.userId, t.code, now);
-          sql.exec('INSERT OR REPLACE INTO latest VALUES (?, ?, ?)', t.userId, t.code, now);
-        }
+        for (const t of transitions) write(t.userId, t.code, now);
         sql.exec("INSERT OR REPLACE INTO meta VALUES ('polled_at', ?)", String(now));
         changed = transitions.length;
       }

@@ -143,6 +143,22 @@ describe('staff poll', () => {
     expect((await getJson('/api/staff/status')).updatedAt).toBe(iso(t));
   });
 
+  it('after more than 10 minutes without a successful poll, records everyone still online as offline from the last one', async () => {
+    const reply = [presence(1, 'Available'), presence(2, 'Offline'), presence(3, 'Busy')], { graph } = mockGraph(reply);
+    const t = Date.now() - 11 * HOUR, back = t + 10 * MIN + 10 * HOUR;
+    await tick(t);
+    await tick(t + 10 * MIN);
+    graph.reply = [];
+    await tick(t + 12 * MIN);
+    graph.reply = reply;
+    await tick(back);
+    expect((await dump()).transitions).toEqual([
+      { user_id: guid(1), code: 'available', changed_at: t }, { user_id: guid(2), code: 'offline', changed_at: t }, { user_id: guid(3), code: 'busy', changed_at: t },
+      { user_id: guid(1), code: 'offline', changed_at: t + 10 * MIN }, { user_id: guid(3), code: 'offline', changed_at: t + 10 * MIN },
+      { user_id: guid(1), code: 'available', changed_at: back }, { user_id: guid(3), code: 'busy', changed_at: back },
+    ]);
+  });
+
   it('parses the roster: drops invalid entries, keeps the first of a repeated id or slug, lowercases ids', async () => {
     const roster = [
       { id: '0000000A-0000-4000-8000-00000000000A', slug: 'person-a', name: 'Test Person A' },
@@ -224,14 +240,13 @@ describe('GET /api/staff/status', () => {
 });
 
 describe('GET /api/staff/history', () => {
-  it('rolls up yesterday from three ticks: first and last seen, online and meeting minutes, and segments', async () => {
-    const { graph } = mockGraph([presence(1, 'Available')]);
+  it('rolls up yesterday from ticks 10 minutes apart: first and last seen, online and meeting minutes, and segments', async () => {
+    const { graph } = mockGraph([]);
     const yesterday = localDayStart(Date.now(), 1), at = (/** @type {number} */ h) => yesterday + h * HOUR;
-    await tick(at(9));
-    graph.reply = [presence(1, 'Busy', 'InAMeeting')];
-    await tick(at(10));
-    graph.reply = [presence(1, 'Offline')];
-    await tick(at(11));
+    for (let m = 9 * 60; m <= 11 * 60; m += 10) {
+      graph.reply = [m < 600 ? presence(1, 'Available') : m < 660 ? presence(1, 'Busy', 'InAMeeting') : presence(1, 'Offline')];
+      await tick(yesterday + m * MIN);
+    }
 
     const r = await get('/api/staff/history?days=30');
     expect(r.headers.get('cache-control')).toBe('no-store');
