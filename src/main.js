@@ -3,12 +3,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DEPARTMENTS, TEAM } from './team.js';
 import { buildOffice, buildStaffArea } from './office.js';
 import { Bot } from './bot.js';
-import { roamTick } from './ambient.js';
-import { desks, breakSlots, researchSlots, loungeSeats, staffDesks } from './layout.js';
+import { keepOut, roamTick } from './ambient.js';
+import { desks, breakSlots, researchSlots, loungeSeats, staffDesks, STAFF_ZONE } from './layout.js';
 import { FEED_TIMEOUT_MS, STAFF_POLL_MS, pollDelay } from './poll.js';
 import { lineFor, stateOf } from '../shared/status.js';
 import { loadFeed } from './feed.js';
-import { PRESENCE, lookFor, parseStaffStatus, timeCT } from './staff.js';
+import { PRESENCE, lookFor, parseStaffStatus, sinceCT, timeCT } from './staff.js';
 import { historyDrawer, staffPanel } from './staff-ui.js';
 
 const params = new URLSearchParams(location.search);
@@ -229,7 +229,7 @@ function showCard(b, x, y) {
   const c = $('card'), s = b.status; c.textContent = '';
   const mk = (tag, text, style) => { const e = document.createElement(tag); e.textContent = text; if (style) e.style.cssText = style; return e; };
   if (b.info.staff) c.append(mk('b', b.info.name), document.createElement('br'), mk('span', b.info.role, 'opacity:.7'), document.createElement('br'),
-    document.createTextNode('Teams: '), mk('b', s.line), document.createElement('br'), ...(s.since ? [document.createTextNode('Since ' + timeCT(s.since) + ' CT'), document.createElement('br')] : []),
+    document.createTextNode('Teams: '), mk('b', s.line), document.createElement('br'), ...(s.since ? [document.createTextNode('Since ' + sinceCT(s.since, Date.now()) + ' CT'), document.createElement('br')] : []),
     mk('span', 'Teams presence \u00b7 updated ' + (staffUpdatedAt ? timeCT(staffUpdatedAt) + ' CT' : 'never'), 'opacity:.6'));
   else c.append(mk('b', b.info.name), document.createElement('br'), mk('span', b.info.role, 'opacity:.7'), document.createElement('br'),
     document.createTextNode('Status: '), mk('b', s.state), document.createElement('br'), document.createTextNode(s.line || ''), document.createElement('br'),
@@ -265,14 +265,15 @@ function drop(g, maps) { scene.remove(g); g.traverse((o) => { o.geometry?.dispos
 function showStaff({ updatedAt, staff }) {
   staffUpdatedAt = updatedAt;
   roster.render(staff, updatedAt);
-  const seated = staff.slice(0, staffDesks.length), key = seated.map((s) => s.slug).join(' '), moved = key !== staffKey;
-  if (moved) {   // someone joined or left: rebuild the staff area, so desks always follow roster order
+  const seated = staff.slice(0, staffDesks.length), key = JSON.stringify(seated.map((s) => [s.slug, s.name, s.role])), moved = key !== staffKey;
+  if (moved) {   // someone joined, left or was renamed: rebuild the staff area, so desks always follow roster order
     staffKey = key;
     for (const b of staffBots) { drop(b.group, false); b.tag.remove(); tagSize.delete(b); }
     if (staffArea) drop(staffArea.group, true);
     staffBots = seated.map((s, i) => new Bot({ id: 'staff:' + s.slug, name: s.name, tag: s.name, role: s.role, staff: true, look: lookFor(s.slug), seats: staffDesks[i] }, scene, TEAM.length + i));
     staffArea = seated.length ? buildStaffArea(scene, staffBots.map((b) => b.info)) : null;
     Bot.all = [...bots, ...staffBots];
+    keepOut.length = 0; if (staffArea) keepOut.push(STAFF_ZONE);
     for (const b of staffBots) addTag(b, phone() ? b.info.name.split(' ')[0] : b.info.name, '#5f8fa8');
   }
   staffBots.forEach((b, i) => {
