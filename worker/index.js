@@ -1,10 +1,14 @@
 // virtual-office-status: keeps each bot's latest status code. Bots never send text.
 //   POST /status       Authorization: Bearer <team key>, body {bot, code, handoffTo?, pr? (cloud slots only)}
 //   GET  /status.json[?team=name]  -> {updatedAt, lastReportAt, team, bots: [{bot, code, handoffTo, pr, updatedAt, lastWorkAt}]}
+//   GET  /api/staff/status, /api/staff/history[?days=N]  -> staff Teams presence, see README.md
 // Secret KEYS = JSON {"team": "key", ...}; keys shorter than 32 characters are ignored.
 import { DurableObject } from 'cloudflare:workers';
 import { effectiveCode, parseReport, stateOf } from '../shared/status.js';
 import { DEFAULT_TEAM, TEAM_BOTS } from '../shared/teams.js';
+import { RETENTION_DAYS, TIME_ZONE } from './presence/history.js';
+
+export { PresenceStore } from './presence/store.js';
 
 export const LIMITS = Object.freeze({
   bodyBytes: 1024,
@@ -20,9 +24,46 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods
 /** @param {unknown} obj @param {number} [status] @param {Record<string, string>} [extra] */
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
 const tooMany = () => json({ error: 'too many requests' }, 429, { 'retry-after': '60' });
+/** @param {number | null | undefined} t */
+const isoTime = (t) => (t == null ? null : new Date(t).toISOString());
 
 /** @typedef {{ code: string, handoffTo: string | null, pr?: string | null, updatedAt: number, lastWorkAt?: number | null }} Entry */
-/** @typedef {{ KEYS?: string, STORE: DurableObjectNamespace<StatusStore>, GUARD: DurableObjectNamespace<Guard> }} Env */
+/**
+ * @typedef {{ KEYS?: string, STORE: DurableObjectNamespace<StatusStore>, GUARD: DurableObjectNamespace<Guard>,
+ *   PRESENCE: DurableObjectNamespace<import('./presence/store.js').PresenceStore>,
+ *   MS_TENANT_ID?: string, MS_CLIENT_ID?: string, MS_CLIENT_SECRET?: string, STAFF_ROSTER_JSON?: string }} Env
+ */
+/** @typedef {{ id: string, slug: string, name: string, role: string }} StaffMember */
+
+/** Must equal the staff entry in wrangler.toml's crons. */
+const STAFF_CRON = '*/2 * * * *';
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The only reader of the Graph secrets and STAFF_ROSTER_JSON. Null unless all four are set and the roster has a valid
+ * entry. Invalid entries are dropped, the first of a repeated id or slug wins, ids are lowercased. Never throws.
+ * @param {Env} env @returns {{ creds: import('./presence/store.js').GraphCreds, roster: StaffMember[] } | null}
+ */
+function staffConfig(env) {
+  const str = (/** @type {unknown} */ v) => (typeof v === 'string' && v !== '' ? v : null);
+  const tenantId = str(env.MS_TENANT_ID), clientId = str(env.MS_CLIENT_ID), clientSecret = str(env.MS_CLIENT_SECRET), rosterJson = str(env.STAFF_ROSTER_JSON);
+  if (!tenantId || !clientId || !clientSecret || !rosterJson) return null;
+  let parsed;
+  try { parsed = JSON.parse(rosterJson); } catch { return null; }
+  if (!Array.isArray(parsed)) return null;
+  /** @type {StaffMember[]} */
+  const roster = [];
+  for (const p of parsed) {
+    const { id, slug, name, role = '' } = typeof p === 'object' && p !== null ? p : {};
+    if (typeof id !== 'string' || !GUID.test(id) || typeof slug !== 'string' || !/^[a-z0-9-]{1,40}$/.test(slug)) continue;
+    if (typeof name !== 'string' || name.length < 1 || name.length > 80 || typeof role !== 'string' || role.length > 80) continue;
+    if (roster.some((m) => m.id === id.toLowerCase() || m.slug === slug)) continue;
+    roster.push({ id: id.toLowerCase(), slug, name, role });
+  }
+  return roster.length > 0 ? { creds: { tenantId, clientId, clientSecret }, roster } : null;
+}
+
+const presenceStore = (/** @type {Env} */ env) => env.PRESENCE.get(env.PRESENCE.idFromName('staff'));
 
 /** @param {Env} env @returns {Array<[string, string]>} */
 function teamKeys(env) {
@@ -179,6 +220,33 @@ async function getStatus(url, env) {
   return json({ updatedAt: iso(v.heartbeatAt ?? now), lastReportAt: iso(v.lastReportAt), team, bots: v.bots }, 200, { ...CORS, 'cache-control': 'public, max-age=5' });
 }
 
+/** Roster order; someone never seen yet has a null code. No Entra ids are served. @param {Env} env */
+async function getStaffStatus(env) {
+  const config = staffConfig(env);
+  if (!config) return json({ updatedAt: null, staff: [] }, 200, CORS);
+  const v = await presenceStore(env).status(config.roster.map((m) => m.id));
+  const byId = new Map(v.rows.map((r) => [r.userId, r]));
+  return json({ updatedAt: isoTime(v.updatedAt), staff: config.roster.map(({ id, slug, name, role }) => ({ slug, name, role, code: byId.get(id)?.code ?? null, since: isoTime(byId.get(id)?.since) })) }, 200, CORS);
+}
+
+/** @param {URL} url @param {Env} env */
+async function getStaffHistory(url, env) {
+  const n = Math.trunc(Number(url.searchParams.get('days') || NaN));
+  const days = Number.isNaN(n) ? RETENTION_DAYS : Math.min(Math.max(n, 1), RETENTION_DAYS);
+  const config = staffConfig(env);
+  if (!config) return json({ updatedAt: null, timeZone: TIME_ZONE, days, staff: [] }, 200, CORS);
+  const v = await presenceStore(env).history(config.roster.map((m) => m.id), days, Date.now());
+  return json({ updatedAt: isoTime(v.updatedAt), timeZone: TIME_ZONE, days, staff: config.roster.map(({ slug, name, role }, i) => ({ slug, name, role, days: v.perUser[i] })) }, 200, CORS);
+}
+
+/** Logs counts and status-only errors, never ids, names or the token. @param {Env} env @param {number} now */
+async function pollStaff(env, now) {
+  const config = staffConfig(env);
+  if (!config) { console.log('staff presence: not configured, skipping poll'); return; }
+  const { polled, changed, failed, errors } = await presenceStore(env).poll(config.creds, config.roster.map((m) => m.id), now);
+  console.log(`staff presence: polled ${polled}, changed ${changed}, failed ${failed}${errors.length ? `, errors: ${errors.join('; ')}` : ''}`);
+}
+
 export default {
   /** @param {Request} request @param {Env} env */
   async fetch(request, env) {
@@ -186,10 +254,13 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === '/status.json' && request.method === 'GET') return getStatus(url, env);
     if (url.pathname === '/status' && request.method === 'POST') return postStatus(request, env);
-    return new Response('virtual-office-status: GET /status.json, POST /status\n', { status: url.pathname === '/' ? 200 : 404, headers: { 'content-type': 'text/plain' } });
+    if (url.pathname === '/api/staff/status' && request.method === 'GET') return getStaffStatus(env);
+    if (url.pathname === '/api/staff/history' && request.method === 'GET') return getStaffHistory(url, env);
+    return new Response('virtual-office-status: GET /status.json, POST /status, GET /api/staff/status, GET /api/staff/history\n', { status: url.pathname === '/' ? 200 : 404, headers: { 'content-type': 'text/plain' } });
   },
-  /** @param {ScheduledController} _controller @param {Env} env @param {ExecutionContext} ctx */
-  async scheduled(_controller, env, ctx) {
+  /** @param {ScheduledController} controller @param {Env} env @param {ExecutionContext} ctx */
+  async scheduled(controller, env, ctx) {
+    if (controller.cron === STAFF_CRON) { ctx.waitUntil(pollStaff(env, controller.scheduledTime)); return; }
     const now = Date.now();
     for (const team of Object.keys(TEAM_BOTS)) ctx.waitUntil(env.STORE.get(env.STORE.idFromName(team)).heartbeat(TEAM_BOTS[team], now));
   },
