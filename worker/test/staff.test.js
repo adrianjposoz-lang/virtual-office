@@ -328,7 +328,7 @@ describe('GET /api/staff/history', () => {
     expect(body.staff.map((/** @type {any} */ s) => s.days.at(-1))).toEqual(ids.map(() => seededDay(today, today, step, t)));
   });
 
-  it.each([['days=0', 1], ['days=999', 30], ['days=abc', 30], ['days=-5', 1], ['days=7.9', 7], ['', 30]])('serves ?%s as %i days', async (query, n) => {
+  it.each([['days=0', 1], ['days=999', 30], ['days=abc', 30], ['days=-5', 1], ['days=7.9', 7], ['days=%20', 30], ['', 30]])('serves ?%s as %i days', async (query, n) => {
     const body = await getJson(`/api/staff/history?${query}`);
     expect(body.days).toBe(n);
     expect(body.staff.map((/** @type {any} */ s) => s.days.length)).toEqual([n, n, n]);

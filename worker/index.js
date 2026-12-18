@@ -233,7 +233,7 @@ async function getStaffStatus(env) {
 
 /** The days arrays arrive as JSON text and are spliced in, never parsed: the body is too big for the Worker's CPU limit. @param {URL} url @param {Env} env */
 async function getStaffHistory(url, env) {
-  const n = Math.trunc(Number(url.searchParams.get('days') || NaN));
+  const n = Math.trunc(Number(url.searchParams.get('days')?.trim() || NaN));
   const days = Number.isNaN(n) ? RETENTION_DAYS : Math.min(Math.max(n, 1), RETENTION_DAYS);
   const config = staffConfig(env);
   if (!config) return json({ updatedAt: null, timeZone: TIME_ZONE, days, staff: [] }, 200, CORS);
