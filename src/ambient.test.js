@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Bot } from './bot.js';
-import { roamRules, roamTick } from './ambient.js';
-import { desks, loungeSeats } from './layout.js';
+import { keepOut, roamRules, roamTick } from './ambient.js';
+import { STAFF_ZONE, desks, loungeSeats } from './layout.js';
 import { TEAM } from './team.js';
 import { lineFor, stateOf } from '../shared/status.js';
 
@@ -129,5 +129,25 @@ describe('live-mode ambient activities', () => {
     expect(chatter.exc).toBeNull();
     expect(friend.bubble.visible).toBe(false);
     expect(chatter.bubble.visible).toBe(false);
+  });
+});
+
+describe('idle bots wandering', () => {
+  /** Every spot the wander activity can pick. roamTick remembers its last start, so each sweep runs later. @param {number} t0 */
+  function wanderSpots(t0) {
+    const spots = new Set();
+    for (let k = 0; k < 200; k++) {
+      const bot = { roamAt: 1, simulating: false, spot: 'lounge', busy: false, roaming: false, index: 0, path: [], exc: null, loc: loungeSeats[0], dest: loungeSeats[0],
+        startExcursion(/** @type {string} */ kind, /** @type {any} */ loc) { if (kind === 'wander') spots.add(`${loc.x},${loc.z}`); } };
+      const draws = [0.62, k / 200, 0]; let i = 0;
+      roamTick([bot], t0 + k * 1e6, () => draws[i++] ?? 0);
+    }
+    return [...spots].sort();
+  }
+
+  it('keeps the usual spots with no staff, and stays off the staff desks while anyone sits there', () => {
+    expect(wanderSpots(1e9)).toEqual(['-1,7', '-13,6.5', '-16,8.5', '8,6.5']);
+    keepOut.push(STAFF_ZONE);
+    try { expect(wanderSpots(2e9)).toEqual(['-1,7', '8,6.5']); } finally { keepOut.length = 0; }
   });
 });

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEPARTMENTS, TEAM } from './team.js';
-import { FLOOR, LEAD_BOX, DOOR, ZONES, desks, SOFAS, MEETING, meetingSeats } from './layout.js';
+import { FLOOR, LEAD_BOX, DOOR, ZONES, desks, SOFAS, MEETING, meetingSeats, STAFF_ZONE, staffDesks } from './layout.js';
 
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, metalness: 0, ...o });
 function box(parent, w, h, d, color, x, y, z, o) {
@@ -50,6 +50,41 @@ function floorLabel(scene, text, x, z, w, size, ink, wall) {
   scene.add(m);
 }
 
+/**
+ * A desk with its monitor, chair and nameplate; returns the screen material so the page can light it while someone types.
+ * The monitor and chair back sit on the seat's side of the desk, so a seat south of its desk mirrors them.
+ */
+function workstation(parent, dk, st, wDesk, chair, plate) {
+  const s = st.z < dk.z ? 1 : -1;
+  box(parent, wDesk, 0.1, 1, '#c09468', dk.x, 1.0, dk.z);
+  box(parent, 0.1, 1.0, 0.9, '#8d6748', dk.x - wDesk / 2 + 0.1, 0.5, dk.z);
+  box(parent, 0.1, 1.0, 0.9, '#8d6748', dk.x + wDesk / 2 - 0.1, 0.5, dk.z);
+  // the monitor glows on both faces, so it reads as "on" from the camera side too
+  const screenMat = new THREE.MeshStandardMaterial({ color: '#202632', emissive: '#4f9dff', emissiveIntensity: 0.0, roughness: 1 });
+  box(parent, 0.9, 0.55, 0.06, '#1c1f26', dk.x, 1.5, dk.z - s * 0.15);
+  box(parent, 0.8, 0.46, 0.1, '#000', dk.x, 1.5, dk.z - s * 0.15, { material: screenMat });
+  box(parent, 0.1, 0.25, 0.1, '#333', dk.x, 1.2, dk.z - s * 0.15);
+  box(parent, 0.8, 0.1, 0.8, chair, st.x, 0.75, st.z);
+  box(parent, 0.1, 0.75, 0.1, '#2a2f3b', st.x, 0.37, st.z);
+  box(parent, 0.8, 0.9, 0.1, chair, st.x, 1.25, st.z - s * 0.42);
+  box(parent, 0.5, 0.04, 0.16, plate, dk.x + 0.55, 1.07, dk.z + s * 0.3);   // nameplate strip in the owner's colour
+  return screenMat;
+}
+
+/**
+ * The staff area for the first n desks of staffDesks: carpet, label and workstations, in one group the page can drop.
+ * @param {THREE.Scene} scene @param {ReadonlyArray<{ look: { outfit: string } }>} people
+ */
+export function buildStaffArea(scene, people) {
+  const group = new THREE.Group(), z = STAFF_ZONE, color = '#5f8fa8';
+  box(group, z.w, 0.03, z.d, new THREE.Color(color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;
+  box(group, z.w - 0.3, 0.04, z.d - 0.3, color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
+  floorLabel(group, 'STAFF \u00b7 TEAMS', -13.4, z.z + z.d / 2 + 0.75, 4.4, 70, INK);   // on the wood just south of the back row
+  const monitors = people.map((p, i) => workstation(group, staffDesks[i].desk, staffDesks[i].seat, 1.6, new THREE.Color(color).multiplyScalar(0.55), p.look.outfit));
+  scene.add(group);
+  return { group, monitors };
+}
+
 export function buildOffice(scene) {
   const updaters = [], monitors = {};
   const cyl = (r, h, color, x, y, z) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), mat(color)); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; };
@@ -73,23 +108,9 @@ export function buildOffice(scene) {
 
   // ---- desks, chairs, monitors
   for (const [i, b] of TEAM.entries()) {
-    const L = desks[b.id], dk = L.desk, st = L.seat, big = b.dept === 'lead';
-    const wDesk = big ? 3 : 1.6;
-    box(scene, wDesk, 0.1, 1, '#c09468', dk.x, 1.0, dk.z);
-    box(scene, 0.1, 1.0, 0.9, '#8d6748', dk.x - wDesk / 2 + 0.1, 0.5, dk.z);
-    box(scene, 0.1, 1.0, 0.9, '#8d6748', dk.x + wDesk / 2 - 0.1, 0.5, dk.z);
-    if (i % 3 === 0) cyl(0.07, 0.16, b.look.outfit, dk.x - 0.6, 1.13, dk.z + 0.2).castShadow = false;   // a mug on some desks
-    // the monitor glows on both faces, so it reads as "on" from the camera side too
-    const screenMat = new THREE.MeshStandardMaterial({ color: '#202632', emissive: '#4f9dff', emissiveIntensity: 0.0, roughness: 1 });
-    box(scene, 0.9, 0.55, 0.06, '#1c1f26', dk.x, 1.5, dk.z - 0.15);
-    box(scene, 0.8, 0.46, 0.1, '#000', dk.x, 1.5, dk.z - 0.15, { material: screenMat });
-    box(scene, 0.1, 0.25, 0.1, '#333', dk.x, 1.2, dk.z - 0.15);
-    monitors[b.id] = screenMat;
-    const chair = new THREE.Color(DEPARTMENTS[b.dept].color).multiplyScalar(0.55);
-    box(scene, 0.8, 0.1, 0.8, chair, st.x, 0.75, st.z);
-    box(scene, 0.1, 0.75, 0.1, '#2a2f3b', st.x, 0.37, st.z);
-    box(scene, 0.8, 0.9, 0.1, chair, st.x, 1.25, st.z - 0.42);
-    box(scene, 0.5, 0.04, 0.16, b.look.outfit, dk.x + 0.55, 1.07, dk.z + 0.3);   // nameplate strip in the bot's colour
+    const L = desks[b.id], big = b.dept === 'lead';
+    monitors[b.id] = workstation(scene, L.desk, L.seat, big ? 3 : 1.6, new THREE.Color(DEPARTMENTS[b.dept].color).multiplyScalar(0.55), b.look.outfit);
+    if (i % 3 === 0) cyl(0.07, 0.16, b.look.outfit, L.desk.x - 0.6, 1.13, L.desk.z + 0.2).castShadow = false;   // a mug on some desks
   }
 
   // ---- lead's glass-walled corner office

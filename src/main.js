@@ -1,17 +1,20 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DEPARTMENTS, TEAM } from './team.js';
-import { buildOffice } from './office.js';
+import { buildOffice, buildStaffArea } from './office.js';
 import { Bot } from './bot.js';
-import { roamTick } from './ambient.js';
-import { desks, breakSlots, researchSlots, loungeSeats } from './layout.js';
-import { FEED_TIMEOUT_MS, pollDelay } from './poll.js';
+import { keepOut, roamTick } from './ambient.js';
+import { desks, breakSlots, researchSlots, loungeSeats, staffDesks, STAFF_ZONE } from './layout.js';
+import { FEED_TIMEOUT_MS, STAFF_POLL_MS, pollDelay } from './poll.js';
 import { lineFor, stateOf } from '../shared/status.js';
 import { loadFeed } from './feed.js';
+import { PRESENCE, lookFor, parseStaffStatus, sinceCT, timeCT } from './staff.js';
+import { historyDrawer, staffPanel } from './staff-ui.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
-const WORKER_FEED = 'https://virtual-office-status.adrianposoz.workers.dev/status.json';   // live pushes from the bots
+const WORKER = 'https://virtual-office-status.adrianposoz.workers.dev';
+const WORKER_FEED = WORKER + '/status.json';   // live pushes from the bots
 const GITHUB_FEED = 'https://raw.githubusercontent.com/adrianjposoz-lang/virtual-office/status/status.json';   // fallback
 const feedUrls = params.get('demo') === '1' ? [] : [WORKER_FEED, GITHUB_FEED];
 const phone = () => innerWidth < 700;
@@ -165,9 +168,10 @@ $('bSim').onclick = () => (sim.on ? stopSim() : startSim());
 // ---------- labels
 function updateNote() {
   const n = $('note'); n.className = '';
-  if (sim.on) n.textContent = 'Simulation: runs in your browser only. Nothing here is real.';
+  if (sim.on) n.textContent = staffBots.length ?   // staff presence stays live in every mode, so the warnings name the bots
+    'Simulation: bots only, in your browser. Staff presence is live.' : 'Simulation: runs in your browser only. Nothing here is real.';
   else if (feedMode === 'live') { n.className = 'live'; n.textContent = (feedStale() ? 'Last update: ' : 'LIVE \u00b7 updated ') + (feedUpdatedAt ? fmtCT(feedUpdatedAt) : '(time unknown)'); }
-  else { n.className = 'demo'; n.textContent = 'DEMO VIEW \u00b7 not connected. Nothing here is real yet.'; }
+  else { n.className = 'demo'; n.textContent = staffBots.length ? 'DEMO VIEW \u00b7 bot feed not connected. The bots here are not real yet.' : 'DEMO VIEW \u00b7 not connected. Nothing here is real yet.'; }
 }
 const feedStale = () => feedMode === 'live' && feedUpdatedAt && Date.now() - feedUpdatedAt > 60 * 60 * 1000;
 
@@ -180,10 +184,17 @@ $('bLock').onclick = () => { controls.enabled = !controls.enabled; $('bLock').te
 // ---------- name tags + hover card
 const tagLayer = $('tags');
 const SHORT = { 'Eng Lead': 'Eng', 'Audit Eng': 'Audit', 'dr eggbot': 'eggbot', 'Sales Audit': 'Sales', 'Marketing': 'Mktg', 'Ad Watch': 'Ads', 'Campaign': 'Camp', 'Listings': 'List', 'PC Help': 'PC', 'Track Rec': 'Track' };
-for (const b of bots) {
-  const d = document.createElement('div'); d.className = 'tag'; d.style.setProperty('--dept', DEPARTMENTS[b.info.dept].color); d.textContent = phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag;
+/** @param {any} b @param {string} text @param {string} color */
+function addTag(b, text, color) {
+  const d = document.createElement('div'); d.className = 'tag'; d.style.setProperty('--dept', color);
+  b.tagDot = document.createElement('span'); b.tagDot.className = 'dot';
+  if (b.info.staff) d.append(b.tagDot);
+  d.append(text);
   const pr = document.createElement('div'); pr.style.cssText = 'display:none;font-size:.9em;text-align:center;opacity:.9'; d.appendChild(pr);
   tagLayer.appendChild(d); b.tag = d; b.tagPr = pr;
+}
+for (const b of bots) {
+  addTag(b, phone() ? (SHORT[b.info.tag] || b.info.tag) : b.info.tag, DEPARTMENTS[b.info.dept].color);
   b.tagLift = b.info.cloud ? [0, -30, -60][(desks[b.info.id].col ?? 0) % 3] : 0;   // neighbouring labelled cloud tags sit at three heights
 }
 const measure = (b) => ({ w: b.tag.offsetWidth + 4, h: b.tag.offsetHeight });
@@ -194,8 +205,10 @@ const v = new THREE.Vector3();
 const LINES = [0, -1, 1, -2, 2, -3];
 function placeTags() {
   const shown = [];
-  for (const b of bots) {
-    v.set(b.x, 2.9, b.z).project(camera); const vis = v.z < 1 && b.group.visible;
+  for (const b of Bot.all) {
+    const ghost = b.info.staff && !b.group.visible, at = ghost ? b.seats.seat : b;   // an offline person's name stays over their empty desk
+    v.set(at.x, ghost ? 1.9 : 2.9, at.z).project(camera); const vis = v.z < 1 && (b.group.visible || ghost);
+    b.tag.classList.toggle('off', !!ghost);
     const pr = b.status.pr || ''; if (b.tagPr.textContent !== pr) { b.tagPr.textContent = pr; b.tagPr.style.display = pr ? 'block' : 'none'; tagSize.delete(b); }
     b.tag.style.display = vis ? 'block' : 'none';
     b.stillFor = b.moving ? 0 : b.stillFor + 1;
@@ -216,7 +229,10 @@ const ago = (ms) => { if (!ms) return 'no report yet'; const m = Math.round((Dat
 function showCard(b, x, y) {
   const c = $('card'), s = b.status; c.textContent = '';
   const mk = (tag, text, style) => { const e = document.createElement(tag); e.textContent = text; if (style) e.style.cssText = style; return e; };
-  c.append(mk('b', b.info.name), document.createElement('br'), mk('span', b.info.role, 'opacity:.7'), document.createElement('br'),
+  if (b.info.staff) c.append(mk('b', b.info.name), document.createElement('br'), mk('span', b.info.role, 'opacity:.7'), document.createElement('br'),
+    document.createTextNode('Teams: '), mk('b', s.line), document.createElement('br'), ...(s.since ? [document.createTextNode('Since ' + sinceCT(s.since, Date.now()) + ' CT'), document.createElement('br')] : []),
+    mk('span', 'Teams presence \u00b7 updated ' + (staffUpdatedAt ? timeCT(staffUpdatedAt) + ' CT' : 'never'), 'opacity:.6'));
+  else c.append(mk('b', b.info.name), document.createElement('br'), mk('span', b.info.role, 'opacity:.7'), document.createElement('br'),
     document.createTextNode('Status: '), mk('b', s.state), document.createElement('br'), document.createTextNode(s.line || ''), document.createElement('br'),
     ...(s.pr ? [document.createTextNode('PR: ' + s.pr), document.createElement('br')] : []),
     mk('span', (b.simulating ? 'Demo data' : 'Last update: ' + ago(feedUpdatedAt)), 'opacity:.6'));
@@ -224,12 +240,62 @@ function showCard(b, x, y) {
 }
 function pointerAt(ev) {
   ptr.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ptr, camera);
-  const hit = ray.intersectObjects(bots.filter((b) => b.group.visible).map((b) => b.group), true).find((h) => h.object.userData.botId);
-  const hovered = hit ? bots.find((b) => b.info.id === hit.object.userData.botId) : null;
+  const hit = ray.intersectObjects(Bot.all.filter((b) => b.group.visible).map((b) => b.group), true).find((h) => h.object.userData.botId);
+  const hovered = hit ? Bot.all.find((b) => b.info.id === hit.object.userData.botId) : null;
   if (hovered) showCard(hovered, ev.clientX, ev.clientY); else $('card').style.display = 'none';
 }
 renderer.domElement.addEventListener('pointermove', pointerAt);
 renderer.domElement.addEventListener('pointerdown', pointerAt);
+
+// ---------- staff Teams presence: read from the Worker at runtime; an empty or unreachable list leaves the office as it is
+const STAFF_DEMO = import.meta.env.DEV && params.get('staff') === 'demo';   // made-up people, dev server only
+/** @param {string} path */
+async function fetchStaff(path) {
+  if (STAFF_DEMO) { const demo = await import('./staff-demo.js'); return path.startsWith('/api/staff/history') ? demo.demoHistory(Date.now()) : demo.demoStatus(Date.now()); }
+  const r = await fetch(WORKER + path, { cache: 'no-store', signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }); if (!r.ok) throw new Error(String(r.status));
+  return r.json();
+}
+const history = historyDrawer(() => fetchStaff('/api/staff/history?days=30'));
+const roster = staffPanel(() => history.open());
+/** @type {Bot[]} */ let staffBots = [];
+/** @type {ReturnType<typeof buildStaffArea> | null} */ let staffArea = null;
+let staffKey = '', staffUpdatedAt = null;
+/** @param {any} g @param {boolean} maps */
+function drop(g, maps) { scene.remove(g); g.traverse((o) => { o.geometry?.dispose(); if (maps) o.material?.map?.dispose(); o.material?.dispose?.(); }); }
+/** @param {ReturnType<typeof parseStaffStatus>} reply */
+function showStaff({ updatedAt, staff }) {
+  staffUpdatedAt = updatedAt;
+  roster.render(staff, updatedAt);
+  const seated = staff.slice(0, staffDesks.length), key = JSON.stringify(seated.map((s) => [s.slug, s.name, s.role])), moved = key !== staffKey;
+  if (moved) {   // someone joined, left or was renamed: rebuild the staff area, so desks always follow roster order
+    staffKey = key;
+    for (const b of staffBots) { drop(b.group, false); b.tag.remove(); tagSize.delete(b); }
+    if (staffArea) drop(staffArea.group, true);
+    staffBots = seated.map((s, i) => new Bot({ id: 'staff:' + s.slug, name: s.name, tag: s.name, role: s.role, staff: true, look: lookFor(s.slug), seats: staffDesks[i] }, scene, TEAM.length + i));
+    staffArea = seated.length ? buildStaffArea(scene, staffBots.map((b) => b.info)) : null;
+    Bot.all = [...bots, ...staffBots];
+    keepOut.length = 0; if (staffArea) keepOut.push(STAFF_ZONE);
+    for (const b of staffBots) addTag(b, phone() ? b.info.name.split(' ')[0] : b.info.name, '#5f8fa8');
+    updateNote();
+  }
+  staffBots.forEach((b, i) => {
+    const { code, since } = seated[i], p = PRESENCE[code];
+    b.live = { state: p.state, line: p.label, code, since, pr: null, lastWorkAt: null };
+    b.tagDot.style.background = p.color;
+    if (moved) b.snap();
+  });
+}
+/** @type {ReturnType<typeof setTimeout> | undefined} */ let staffTimer;
+async function pollStaff() {
+  let reply;
+  try { reply = await fetchStaff('/api/staff/status'); } catch { return; }   // unreachable: keep what is shown
+  showStaff(parseStaffStatus(reply));
+}
+function scheduleStaff() { clearTimeout(staffTimer); if (!document.hidden) staffTimer = setTimeout(() => pollStaff().finally(scheduleStaff), STAFF_POLL_MS); }
+if (params.get('demo') !== '1') {
+  pollStaff().finally(scheduleStaff);
+  document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(staffTimer) : pollStaff().finally(scheduleStaff)));
+}
 
 // ---------- loop
 const clock = new THREE.Clock(); let boardKey = '', noteT = 0, stillDrawn = false, rafId = 0;
@@ -241,6 +307,7 @@ function frame() {
     b.update(dt);
     office.monitors[b.info.id].emissiveIntensity = b.typing ? 1.1 : 0;
   }
+  staffBots.forEach((b, i) => { b.update(dt); staffArea.monitors[i].emissiveIntensity = b.typing ? 1.1 : 0; });
   const counts = Bot.counts(bots);
   placeTags();
   noteT += dt;

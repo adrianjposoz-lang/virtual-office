@@ -50,6 +50,14 @@ Format (the same as the Worker's feed):
 - If the feed is more than 60 minutes old, the label changes to "Last update: <time> CT". Between 10 PM and 7 AM CT it also says "After hours".
 - A feed that can't be loaded, or has no reports from listed bots (for example an empty list), doesn't count: the page tries the next source, and shows the DEMO VIEW if none has reports. To force the demo view: `?demo=1`.
 
+## Staff presence (Teams)
+
+The page also reads `/api/staff/status` from the same Worker once a minute while the tab is visible (never with `?demo=1`). Each person on the Worker's roster gets a desk in the **STAFF · TEAMS** area south of Sales: **Available** sits at the desk, **Busy** types, **In a meeting** takes a Meeting Room chair, **Away** stands in the break room, and **Offline** leaves an empty desk with a dimmed name. The panel under the title lists everyone by state. Up to 12 people get desks; everyone is listed. An empty list or an unreachable Worker leaves the office exactly as it was.
+
+**30-day history** in that panel fetches `/api/staff/history?days=30` only when opened, and shows each person's first and last time seen, **Online hours** (time signed in to Teams, not hours worked: mobile or field work can show as Away or Offline, and calendar blocks count as In a meeting), meeting and call time, and a per-day timeline in Central time.
+
+Names come only from the Worker at runtime; nothing about real staff is in this repo. On the dev server, `?staff=demo` uses made-up people instead (`src/staff-demo.js`, never in the production build). `npm run scan:dist` fails if `dist/` carries a GUID, an email address or a demo name; CI runs it after the build.
+
 ## Run it on your computer
 
 ```bash
