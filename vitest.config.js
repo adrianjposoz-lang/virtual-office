@@ -11,6 +11,13 @@ export default defineConfig({
         test: { name: 'worker', include: ['worker/test/**/*.test.js'] },
       },
       { test: { name: 'presence', include: ['worker/presence/**/*.test.js'], environment: 'node' } },
+      {
+        plugins: [cloudflareTest({
+          wrangler: { configPath: './worker/staff/wrangler.toml' },
+          miniflare: { bindings: { ACCESS_TEAM_DOMAIN: 'example-team.cloudflareaccess.com', ACCESS_AUD: 'test-aud-0000', MANAGER_EMAILS: ' Manager@Example.com , other-manager@example.com' } },
+        })],
+        test: { name: 'staff-worker', include: ['worker/staff/**/*.test.js'], globalSetup: ['./worker/staff/test/build-staff.js'] },
+      },
     ],
   },
 });
