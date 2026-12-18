@@ -98,19 +98,23 @@ export function duration(minutes) {
 /** "Thu, Dec 17" for a YYYY-MM-DD day. @param {string} day */
 export const dayLabel = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 
-/** Minutes after local midnight. @param {string} iso */
-function minuteOfDay(iso) {
-  const p = Object.fromEntries(parts.formatToParts(new Date(iso)).map(({ type, value }) => [type, Number(value)]));
-  return p.hour * 60 + p.minute;
-}
+/** The instant a Central day (YYYY-MM-DD) starts: midnight is 05:00 or 06:00 UTC. @param {string} day */
+export const midnightCT = (day) => /** @type {number} */ ([5, 6].map((h) => Date.parse(`${day}T0${h}:00:00Z`)).find((t) => {
+  const p = Object.fromEntries(parts.formatToParts(t).map(({ type, value }) => [type, Number(value)]));
+  return p.hour % 24 === 0 && p.minute === 0;
+}));
+/** @param {string} day */
+const nextDay = (day) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
-/** Where each segment sits on a 24-hour bar, as percentages of the day. @param {ReadonlyArray<Segment>} segments */
-export function timeline(segments) {
-  return segments.map((s) => {   // wall-clock positions, so 23- and 25-hour days still fill midnight to midnight
-    const start = minuteOfDay(s.start), wallEnd = minuteOfDay(s.end);
-    const end = wallEnd === 0 ? 1440 : wallEnd > start ? wallEnd : Math.min(1440, start + (Date.parse(s.end) - Date.parse(s.start)) / 60_000);
-    return { code: s.code, left: (start / 1440) * 100, width: ((end - start) / 1440) * 100 };
-  }).filter((s) => s.width > 0);
+/**
+ * Where each segment sits on the day's bar, as percentages of the time from that midnight to the next.
+ * Elapsed time, not wall clock, so 23- and 25-hour days have no gaps or overlaps.
+ * @param {ReadonlyArray<Segment>} segments @param {string} day
+ */
+export function timeline(segments, day) {
+  const from = midnightCT(day), length = midnightCT(nextDay(day)) - from;
+  const at = (/** @type {string} */ iso) => Math.min(100, Math.max(0, ((Date.parse(iso) - from) / length) * 100));
+  return segments.map((s) => ({ code: s.code, left: at(s.start), width: at(s.end) - at(s.start) })).filter((s) => s.width > 0);
 }
 
 /** A stable look for a figure, picked from the slug so the same person always looks the same. @param {string} slug */

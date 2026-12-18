@@ -22,7 +22,7 @@ export function staffPanel(onHistory) {
   head.onclick = () => { body.hidden = !body.hidden; };
   button.onclick = onHistory;
   root.append(head, body, button);
-  document.body.append(root);
+  document.getElementById('left')?.append(root);   // under the status note, however many lines it wraps to
   if (innerWidth < 700) body.hidden = true;
   return {
     /** @param {ReadonlyArray<import('./staff.js').StaffMember>} staff @param {string | null} updatedAt */
@@ -81,7 +81,7 @@ export function historyDrawer(fetchHistory) {
     table.append(headRow);
     for (const d of person.days) {
       const row = el('tr'), bar = el('div', 'bar');
-      for (const s of timeline(d.segments)) {
+      for (const s of timeline(d.segments, d.day)) {
         const seg = el('span');
         seg.style.left = s.left + '%'; seg.style.width = s.width + '%'; seg.style.background = PRESENCE[s.code].color;
         bar.append(seg);

@@ -1,5 +1,5 @@
 // Made-up staff for local dev (?staff=demo) and tests. Never bundled into the production build.
-import { TIME_ZONE } from './staff.js';
+import { TIME_ZONE, midnightCT } from './staff.js';
 
 /** @type {ReadonlyArray<{ slug: string, name: string, role: string, code: import('./staff.js').PresenceCode }>} */
 export const DEMO_STAFF = [
@@ -33,7 +33,7 @@ export function demoHistory(now) {
 
 /** @param {string} day @param {number} i @param {number} k @param {number} now */
 function demoDay(day, i, k, now) {
-  const midnight = Date.parse(`${day}T06:00:00Z`), weekend = [0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay());
+  const midnight = midnightCT(day), weekend = [0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay());
   const at = (/** @type {number} */ h) => Math.min(now, midnight + h * H);
   const start = 7.5 + ((i + k) % 4) * 0.25, stop = 16.5 + ((i + 2 * k) % 5) * 0.25;
   /** @type {Array<[import('./staff.js').PresenceCode, number]>} */
