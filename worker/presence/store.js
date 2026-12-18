@@ -27,15 +27,18 @@ const CLOSE_GRACE_MS = 10 * 60_000;
 const STALE_AFTER_MS = 10 * 60_000;
 
 /**
- * The same rule as pruneTransitions: keep RETENTION_DAYS local days, today included. Each user's newest older row is
- * re-dated to the cutoff so the oldest day knows its starting code; the user's other older rows and older stored days
- * are deleted. Idempotent. @param {SqlStorage} sql @param {string} firstDay the oldest day kept
+ * The same rule as pruneTransitions: keep RETENTION_DAYS local days, today included. Each roster user's newest older
+ * row is re-dated to the cutoff so the oldest day knows its starting code; all other older rows and stored days are
+ * deleted, as is the `latest` row of anyone off the roster with nothing newer, so removed staff age out. No `since` is
+ * older than the cutoff. Idempotent. @param {SqlStorage} sql @param {string} firstDay the oldest day kept @param {string[]} userIds the roster
  */
-function prune(sql, firstDay) {
-  const cutoff = startOfDay(firstDay);
-  sql.exec(`DELETE FROM transitions WHERE rowid IN (SELECT id FROM (SELECT rowid AS id, row_number() OVER (PARTITION BY user_id ORDER BY changed_at DESC, rowid DESC) AS n
-    FROM transitions WHERE changed_at < ?) WHERE n > 1)`, cutoff);
+function prune(sql, firstDay, userIds) {
+  const cutoff = startOfDay(firstDay), roster = JSON.stringify(userIds);
+  sql.exec(`DELETE FROM transitions WHERE rowid IN (SELECT id FROM (SELECT rowid AS id, user_id, row_number() OVER (PARTITION BY user_id ORDER BY changed_at DESC, rowid DESC) AS n
+    FROM transitions WHERE changed_at < ?) WHERE n > 1 OR user_id NOT IN (SELECT value FROM json_each(?)))`, cutoff, roster);
   sql.exec('UPDATE transitions SET changed_at = ? WHERE changed_at < ?', cutoff, cutoff);
+  sql.exec('DELETE FROM latest WHERE since < ? AND user_id NOT IN (SELECT value FROM json_each(?))', cutoff, roster);
+  sql.exec('UPDATE latest SET since = ? WHERE since < ?', cutoff, cutoff);
   sql.exec('DELETE FROM days WHERE day < ?', firstDay);
 }
 
@@ -131,7 +134,7 @@ export class PresenceStore extends DurableObject {
         changed = transitions.length;
       }
       const firstDay = addDays(dayOf(iso(now)), 1 - RETENTION_DAYS);
-      prune(sql, firstDay);
+      prune(sql, firstDay, userIds);
       closeDays(sql, now, firstDay);
     });
     return { polled: presences.length, changed, failed: failedUserIds.length, errors: [...new Set(errors)] };

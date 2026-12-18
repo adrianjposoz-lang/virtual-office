@@ -226,6 +226,25 @@ describe('retention', () => {
     expect(graph.sent).toHaveLength(1);
     expect((await dump()).transitions).toEqual([...expected, { user_id: guid(3), code: 'offline', changed_at: now + 1 }]);
   });
+
+  it('ages out someone removed from the roster, keeping their recent data, and never serves a since older than the window', async () => {
+    const now = Date.now(), cutoff = localDayStart(now, RETENTION_DAYS - 1);
+    await runInDurableObject(staffStore(), (_i, state) => {
+      const sql = state.storage.sql;
+      for (const [id, code, at] of [[guid(1), 'busy', now - 40 * DAY], [guid(8), 'away', now - 40 * DAY], [guid(8), 'available', now - HOUR], [guid(9), 'away', now - 40 * DAY]]) {
+        sql.exec('INSERT INTO transitions VALUES (?, ?, ?)', id, code, at);
+      }
+      sql.exec('INSERT INTO latest VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)', guid(1), 'busy', now - 40 * DAY, guid(8), 'available', now - HOUR, guid(9), 'away', now - 40 * DAY);
+      sql.exec("INSERT INTO days VALUES (?, ?, '{}')", dayOf(iso(cutoff - 1)), guid(1));
+    });
+    mockGraph([]);
+    await tick(now);
+    const db = await dump();
+    expect(db.transitions).toEqual([{ user_id: guid(1), code: 'busy', changed_at: cutoff }, { user_id: guid(8), code: 'available', changed_at: now - HOUR }]);
+    expect(db.latest).toEqual([{ user_id: guid(1), code: 'busy', since: cutoff }, { user_id: guid(8), code: 'available', since: now - HOUR }]);
+    expect(db.days).toEqual([]);
+    expect((await getJson('/api/staff/status')).staff[0]).toMatchObject({ code: 'busy', since: iso(cutoff) });
+  });
 });
 
 describe('GET /api/staff/status', () => {
