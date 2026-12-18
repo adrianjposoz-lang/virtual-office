@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { desks, loungeSeats, meetingSeats, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S, CORRIDOR_X, SOFAS } from './layout.js';
+import { desks, loungeSeats, meetingSeats, awaySpots, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S, CORRIDOR_X, SOFAS } from './layout.js';
 import { lineFor } from '../shared/status.js';
 import { canRoam } from './ambient.js';
 
@@ -32,11 +32,11 @@ export class Bot {
     this.live = { state: 'idle', line: lineFor('no_report'), code: 'no_report', pr: null, lastWorkAt: null };
     this.sim = { state: 'idle', line: lineFor('idle'), code: 'idle', revertAt: 0 };
     this.simulating = false;
-    /** @type {HTMLDivElement | null} */ this.tag = null; /** @type {HTMLDivElement | null} */ this.tagPr = null; this.tagLift = 0; this.tagLine = 0; this.stillFor = 0;
+    /** @type {HTMLDivElement | null} */ this.tag = null; /** @type {HTMLDivElement | null} */ this.tagPr = null; /** @type {HTMLSpanElement | null} */ this.tagDot = null; this.tagLift = 0; this.tagLine = 0; this.stillFor = 0;
     this.path = []; this.loc = null; this.dest = null; this.exc = null; this.moving = false; this.sitting = false; this.v = 0;
-    this.meetingSeat = null; this.waitSince = 0; this.state = undefined;
+    this.meetingSeat = null; this.awaySpot = null; this.waitSince = 0; this.state = undefined;
     this.build(scene);
-    this.place(loungeSeats[index]);
+    this.place(loungeSeats[index] ?? this.seats.seat);
     this.applyPose();
   }
 
@@ -118,13 +118,15 @@ export class Bot {
   }
 
   get status() { return this.simulating ? this.sim : this.live; }
+  /** Desk seat and stand spot: a staff member's come with their info, a bot's from its team.js desk. */
+  get seats() { return this.info.seats ?? desks[this.info.id]; }
   get x() { return this.group.position.x; }
   get z() { return this.group.position.z; }
 
   place(P) { this.group.position.set(P.x, 0, P.z); this.group.rotation.y = P.face; this.loc = P; this.dest = P; this.path = []; this.sitting = !!P.sit; this.arrivedFace = undefined; }
   snap() {
-    this.exc = null; this.roaming = false; this.mugCarry = false; this.mug.visible = false; this.envelope.visible = false; this.meetingSeat = null; this.state = this.status.state; this.waitSince = 0;
-    const want = this.desiredLocation(); this.group.visible = want !== null; this.place(want ?? desks[this.info.id].seat);
+    this.exc = null; this.roaming = false; this.mugCarry = false; this.mug.visible = false; this.envelope.visible = false; this.meetingSeat = null; this.awaySpot = null; this.state = this.status.state; this.waitSince = 0;
+    const want = this.desiredLocation(); this.group.visible = want !== null; this.place(want ?? this.seats.seat);
   }
 
   get spot() { return placeFor(this.info, this.status, Date.now()); }
@@ -133,14 +135,15 @@ export class Bot {
   desiredLocation() {
     if (this.exc) return this.exc.loc;
     switch (this.spot) {
-      case 'desk': return desks[this.info.id].seat;
-      case 'door': return doorQueue[Bot.queueRank(this)] ?? desks[this.info.id].seat;
-      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat')) ?? desks[this.info.id].seat;
+      case 'desk': return this.seats.seat;
+      case 'door': return doorQueue[Bot.queueRank(this)] ?? this.seats.seat;
+      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat')) ?? this.seats.seat;
+      case 'away': return (this.awaySpot ??= Bot.claim(awaySpots, 'awaySpot')) ?? this.seats.stand;
       case 'hidden': return null;
       default: return loungeSeats[this.index];
     }
   }
-  /** @param {any[]} seats @param {'meetingSeat'} key */
+  /** @param {any[]} seats @param {'meetingSeat' | 'awaySpot'} key */
   static claim(seats, key) { const used = new Set(Bot.all.map((b) => b[key]).filter(Boolean)); return seats.find((s) => !used.has(s)) ?? null; }
   /** Place in the knock queue: first come, first at the door. */
   static queueRank(bot) { return Bot.all.filter((b) => b.spot === 'door').sort((a, b) => a.waitSince - b.waitSince || a.index - b.index).indexOf(bot); }
@@ -167,10 +170,10 @@ export class Bot {
     if (this.roaming && !this.exc && !canRoam(this)) { this.roaming = false; this.mugCarry = false; }   // called away on the walk back
     const friend = this.exc?.partner; if (friend && (friend.busy || !canRoam(friend))) this.exc = null;   // the friend left, so the chat is over
     if (this.exc && this.exc.arrived) { this.exc.t -= dt; if (this.exc.t <= 0) { this.mugCarry = this.exc.kind === 'coffee'; this.exc = null; this.envelope.visible = false; } }
-    if (this.state !== st.state) { this.state = st.state; this.waitSince = performance.now(); if (st.state !== 'meeting') this.meetingSeat = null; }
+    if (this.state !== st.state) { this.state = st.state; this.waitSince = performance.now(); if (st.state !== 'meeting') this.meetingSeat = null; if (st.state !== 'away') this.awaySpot = null; }
     const want = this.desiredLocation();
-    if (want === null) { if (this.group.visible) { this.group.visible = false; this.place(desks[this.info.id].seat); } return; }
-    if (!this.group.visible) { this.group.visible = true; this.place(desks[this.info.id].seat); }
+    if (want === null) { if (this.group.visible) { this.group.visible = false; this.place(this.seats.seat); } return; }
+    if (!this.group.visible) { this.group.visible = true; this.place(this.seats.seat); }
     if (this.dest !== want && (this.path.length || this.roaming || Bot.walkers() < MAX_WALKERS)) { if (this.path.length === 0 || this.dest !== want) this.goTo(want); }
     if (this.roaming && !this.exc && !this.path.length && this.dest === want) this.roaming = false;   // an activity done in place, like a stretch
     if (this.exc && this.excEnvelope) this.envelope.visible = this.exc.arrived || this.path.length > 0;
@@ -210,7 +213,7 @@ export class Bot {
     if (this.bubble.visible) setMap(this.bubble, tex('bubble'));
   }
 
-  get atDesk() { const a = this.loc?.area; return this.sitting && !this.moving && (a === 'row1' || a === 'row2' || a === 'lead'); }
+  get atDesk() { const a = this.loc?.area; return this.sitting && !this.moving && (a === 'row1' || a === 'row2' || a === 'lead' || a === 'staff'); }
   get typing() { return this.atDesk && (this.status.state === 'working' || lingering(this.status, Date.now())); }
   get knocking() { return !!this.loc?.knock && this.loc === this.dest && !this.moving && !this.exc && this.status.state === 'waiting' && !Bot.still; }
 

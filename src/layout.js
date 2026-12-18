@@ -1,6 +1,7 @@
 // Where things are in the office. x = east/west, z = north(-)/south(+). One unit is roughly a metre.
 import { DEPARTMENTS, TEAM } from './team.js';
 import { stateOf } from '../shared/status.js';
+import { PRESENCE } from './staff.js';
 
 export const FLOOR = { w: 56, d: 34 };
 export const CORRIDOR_X = 13;
@@ -63,6 +64,21 @@ for (const x of [16.5, 18.5, 20.5, 22.5]) {
 export const doorQueue = [[-19.3, -6.45], [-22.5, -5.1], [-24, -5.1], [-25.5, -5.1], [-27, -5.1], [-23.25, -3.6], [-24.75, -3.6], [-26.25, -3.6]]
   .map(([x, z], i) => ({ x, z, face: FACE.north, sit: false, aisle: AISLE_N, area: 'door', knock: i === 0 }));
 
+// Staff desks: the open floor south of Sales, between the research table and the break room. Two rows face each other;
+// the back row is reached down the gaps between desks. Filled west to east, front row first.
+export const STAFF_ZONE = { x: -15.6, z: 7.1, w: 15.2, d: 6.2 };
+/** @type {Array<{ desk: { x: number, z: number }, seat: any, stand: any }>} */
+export const staffDesks = [];
+for (const back of [false, true]) for (let c = 0; c < 6; c++) {
+  const x = -21.6 + 2.4 * c, deskZ = back ? 7.6 : 6.6, seatZ = back ? 9.5 : 4.7;
+  staffDesks.push({ desk: { x, z: deskZ },
+    seat:  { x, z: seatZ, face: back ? FACE.north : FACE.south, sit: true, drop: 0.1, aisle: AISLE_S, area: 'staff', via: back ? [[x + 1.2, seatZ]] : null },
+    stand: { x: x + 1.2, z: back ? 8.6 : 5.6, face: FACE.west, sit: false, aisle: AISLE_S, area: 'stand', via: back ? [[x + 1.2, 8.6]] : null } });
+}
+// Staff who are Away stand around the break-room table and counter; anyone past these waits beside their desk.
+export const awaySpots = [[-4.1, 10.6, FACE.west], [-4.1, 14.4, FACE.west], [-1.8, 12.5, FACE.west], [-2, 15.1, FACE.south], [5.9, 15.1, FACE.south], [-0.4, 10.9, FACE.west]]
+  .map(([x, z, face]) => ({ x, z, face, sit: false, aisle: AISLE_S, area: 'break' }));
+
 // Coffee machine spots (break room) and research-screen spots
 export const breakSlots = [0, 1.5, 3, 4.5].map((x) => ({ x, z: 15.1, face: FACE.south, sit: false, aisle: AISLE_S, area: 'break' }));
 export const researchSlots = [5.5, 9.5, 13].map((z) => ({ x: -25.3, z, face: FACE.west, sit: false, aisle: AISLE_S, area: 'research' }));
@@ -76,10 +92,12 @@ export const lingering = (status, now) => (status.code === 'done' || status.code
 
 /**
  * Where a bot belongs for the status it shows. 'hidden' = an idle cloud slot: its desk stays empty.
- * @param {{ fixedSeat?: boolean, cloud?: boolean }} info @param {Shown} status @param {number} now
- * @returns {'desk' | 'door' | 'meeting' | 'lounge' | 'hidden'}
+ * Staff go where their Teams presence says (PRESENCE in staff.js).
+ * @param {{ fixedSeat?: boolean, cloud?: boolean, staff?: boolean }} info @param {Shown} status @param {number} now
+ * @returns {'desk' | 'door' | 'meeting' | 'lounge' | 'away' | 'hidden'}
  */
 export function placeFor(info, status, now) {
+  if (info.staff) return Object.hasOwn(PRESENCE, status.code ?? '') ? PRESENCE[/** @type {keyof typeof PRESENCE} */ (status.code)].place : 'hidden';
   if (info.fixedSeat) return 'desk';
   const s = status.code ? stateOf(status.code) : 'idle';
   if (s === 'meeting') return 'meeting';

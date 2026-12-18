@@ -16,7 +16,7 @@ const MAX_ROAMING = 3;   // and only while at most one other bot is walking, so 
 const GAP_MS = 1500;   // at most one new activity this often, so a returning tab doesn't start a crowd at once
 const spot = (x, z, face, aisle) => ({ x, z, face, sit: false, aisle, area: 'ambient' });
 const WINDOW = spot(-26.3, -0.9, FACE.west, AISLE_S);
-const WANDER = [spot(-13, 6.5, FACE.south, AISLE_S), spot(-1, 7, FACE.east, AISLE_S), spot(8, 6.5, FACE.west, AISLE_S), spot(-16, 8.5, FACE.west, AISLE_S)];
+const WANDER = [spot(-6.5, 6.5, FACE.south, AISLE_S), spot(-1, 7, FACE.east, AISLE_S), spot(8, 6.5, FACE.west, AISLE_S), spot(-23.8, 7.5, FACE.west, AISLE_S)];   // clear of the staff desks
 
 // Stand in the walkway just in front of a seated friend's sofa, facing them.
 const beside = (seat) => ({ x: seat.x, z: seat.z + 1.5, face: FACE.north, sit: false, aisle: AISLE_S, area: 'lounge', gapZ: seat.z + 1.5 });
