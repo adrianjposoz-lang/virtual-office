@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { desks, loungeSeats, meetingSeats, awaySpots, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S, CORRIDOR_X, SOFAS } from './layout.js';
+import { desks, loungeSeats, meetingSeats, meetingStands, awaySpots, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S, CORRIDOR_X, SOFAS } from './layout.js';
 import { lineFor } from '../shared/status.js';
 import { canRoam } from './ambient.js';
 
@@ -137,7 +137,7 @@ export class Bot {
     switch (this.spot) {
       case 'desk': return this.seats.seat;
       case 'door': return doorQueue[Bot.queueRank(this)] ?? this.seats.seat;
-      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat')) ?? this.seats.seat;
+      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat') ?? Bot.claim(meetingStands, 'meetingSeat')) ?? this.seats.seat;
       case 'away': return (this.awaySpot ??= Bot.claim(awaySpots, 'awaySpot')) ?? this.seats.stand;
       case 'hidden': return null;
       default: return loungeSeats[this.index];

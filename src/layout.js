@@ -58,6 +58,8 @@ for (const x of [16.5, 18.5, 20.5, 22.5]) {
   meetingSeats.push({ x, z: -12.9, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [[24.3, -13.9], [x, -13.9]] });
   meetingSeats.push({ x, z: -9.1, face: FACE.north, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: null });
 }
+// When all eight chairs are taken, the rest stand in along the south side, between the chairs.
+export const meetingStands = [15.5, 17.5, 19.5, 21.5, 23.5].map((x) => ({ x, z: -7.8, face: FACE.north, sit: false, aisle: AISLE_N, area: 'meeting', via: null }));
 
 // Knock queue at the lead's door: the first bot knocks on the glass beside the doorway (clear of the way in),
 // the rest wait south of the walkway in two staggered rows so nobody walks through anybody. Overflow waits at its desk.

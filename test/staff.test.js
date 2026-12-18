@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MEETING, STAFF_ZONE, ZONES, awaySpots, breakSlots, desks, loungeSeats, meetingSeats, placeFor, researchSlots, route, staffDesks } from '../src/layout.js';
+import { MEETING, STAFF_ZONE, meetingStands, ZONES, awaySpots, breakSlots, desks, loungeSeats, meetingSeats, placeFor, researchSlots, route, staffDesks } from '../src/layout.js';
 import { PRESENCE, duration, hours, parseStaffHistory, parseStaffStatus, sinceCT, timeline } from '../src/staff.js';
 import { DEMO_STAFF, demoHistory, demoStatus } from '../src/staff-demo.js';
 import { TEAM } from '../src/team.js';
@@ -44,6 +44,15 @@ describe('where staff appear', () => {
     for (let i = 0; i < things.length; i++) for (let j = i + 1; j < things.length; j++) expect(overlap(things[i], things[j])).toBe(false);
     for (const z of [...Object.values(ZONES), MEETING, { x: -0.5, z: 13.3, w: 17, d: 7.4 }, { x: -8, z: 8, w: 0.8, d: 0.8 }]) expect(overlap(STAFF_ZONE, z)).toBe(false);   // plus the break-room tile and the plant
     for (const b of TEAM) expect(overlap(STAFF_ZONE, desk(desks[b.id].desk))).toBe(false);
+  });
+
+  it('lets five more stand in the Meeting Room once its eight chairs are taken, clear of the chairs and the table', () => {
+    expect(meetingStands).toHaveLength(5);
+    for (const s of meetingStands) {
+      expect(Math.abs(s.x - MEETING.x) < MEETING.w / 2 && Math.abs(s.z - MEETING.z) < MEETING.d / 2).toBe(true);
+      expect(overlap({ x: s.x, z: s.z, w: 0.72, d: 0.72 }, { x: MEETING.x, z: MEETING.z, ...MEETING.table })).toBe(false);
+      for (const c of meetingSeats) expect(overlap({ x: s.x, z: s.z, w: 0.72, d: 0.72 }, chair(c))).toBe(false);
+    }
   });
 
   describe('walking routes', () => {
