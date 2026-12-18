@@ -131,14 +131,14 @@ export class Bot {
 
   get spot() { return placeFor(this.info, this.status, Date.now()); }
 
-  /** @returns {any} null = not in the office (an idle cloud slot) */
+  /** @returns {any} null = not in the office (an idle cloud slot, or an Away person once every away spot is taken) */
   desiredLocation() {
     if (this.exc) return this.exc.loc;
     switch (this.spot) {
       case 'desk': return this.seats.seat;
       case 'door': return doorQueue[Bot.queueRank(this)] ?? this.seats.seat;
       case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat') ?? Bot.claim(meetingStands, 'meetingSeat')) ?? this.seats.seat;
-      case 'away': return (this.awaySpot ??= Bot.claim(awaySpots, 'awaySpot')) ?? this.seats.stand;
+      case 'away': return this.awaySpot ??= Bot.claim(awaySpots, 'awaySpot');
       case 'hidden': return null;
       default: return loungeSeats[this.index];
     }

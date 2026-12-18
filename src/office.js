@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { DEPARTMENTS, TEAM } from './team.js';
 import { FLOOR, LEAD_BOX, DOOR, ZONES, desks, SOFAS, MEETING, meetingSeats, STAFF_ZONE, staffDesks } from './layout.js';
 
+const NORTH = FLOOR.z - FLOOR.d / 2;
+const SOUTH_LABEL_Z = FLOOR.z + FLOOR.d / 2 - 1.4;   // wing names on the wood past the staff desks
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, metalness: 0, ...o });
 function box(parent, w, h, d, color, x, y, z, o) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), o && o.material ? o.material : mat(color, o));
@@ -79,7 +81,7 @@ export function buildStaffArea(scene, people) {
   const group = new THREE.Group(), z = STAFF_ZONE, color = '#5f8fa8';
   box(group, z.w, 0.03, z.d, new THREE.Color(color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;
   box(group, z.w - 0.3, 0.04, z.d - 0.3, color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
-  floorLabel(group, 'STAFF \u00b7 TEAMS', -13.4, z.z + z.d / 2 + 0.75, 4.4, 70, INK);   // on the wood just south of the back row
+  floorLabel(group, 'STAFF \u00b7 TEAMS', z.x, SOUTH_LABEL_Z, 4.4, 70, INK);
   const monitors = people.map((p, i) => workstation(group, staffDesks[i].desk, staffDesks[i].seat, 1.6, new THREE.Color(color).multiplyScalar(0.55), p.look.outfit));
   scene.add(group);
   return { group, monitors };
@@ -90,19 +92,19 @@ export function buildOffice(scene) {
   const cyl = (r, h, color, x, y, z) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), mat(color)); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; };
 
   // ---- floor + outer walls
-  box(scene, FLOOR.w, 0.3, FLOOR.d, '#ffffff', 0, -0.15, 0, { map: woodTex(FLOOR.w / 4, FLOOR.d / 4) });
-  box(scene, FLOOR.w, 4.2, 0.3, '#eadccb', 0, 2.1, -FLOOR.d / 2);
-  box(scene, 0.3, 4.2, FLOOR.d, '#e2d3bf', -FLOOR.w / 2, 2.1, 0);
+  box(scene, FLOOR.w, 0.3, FLOOR.d, '#ffffff', 0, -0.15, FLOOR.z, { map: woodTex(FLOOR.w / 4, FLOOR.d / 4) });
+  box(scene, FLOOR.w, 4.2, 0.3, '#eadccb', 0, 2.1, NORTH);
+  box(scene, 0.3, 4.2, FLOOR.d, '#e2d3bf', -FLOOR.w / 2, 2.1, FLOOR.z);
   // skirting and rail, kept below the team board and the research screens
-  box(scene, FLOOR.w, 0.4, 0.06, '#9b7656', 0, 0.2, -FLOOR.d / 2 + 0.17); box(scene, FLOOR.w, 0.06, 0.1, '#f5ede2', 0, 0.42, -FLOOR.d / 2 + 0.19);
-  box(scene, 0.06, 0.4, FLOOR.d, '#93704f', -FLOOR.w / 2 + 0.17, 0.2, 0); box(scene, 0.1, 0.06, FLOOR.d, '#f5ede2', -FLOOR.w / 2 + 0.19, 0.42, 0);
+  box(scene, FLOOR.w, 0.4, 0.06, '#9b7656', 0, 0.2, NORTH + 0.17); box(scene, FLOOR.w, 0.06, 0.1, '#f5ede2', 0, 0.42, NORTH + 0.19);
+  box(scene, 0.06, 0.4, FLOOR.d, '#93704f', -FLOOR.w / 2 + 0.17, 0.2, FLOOR.z); box(scene, 0.1, 0.06, FLOOR.d, '#f5ede2', -FLOOR.w / 2 + 0.19, 0.42, FLOOR.z);
 
   // ---- carpets with department names lettered in (kept clear of furniture)
   for (const [key, d] of Object.entries(DEPARTMENTS)) {
     const z = ZONES[key]; if (!z) continue;
     box(scene, z.w, 0.03, z.d, new THREE.Color(d.color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;   // binding stays inside the zone
     box(scene, z.w - 0.3, 0.04, z.d - 0.3, d.color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
-    if (z.wallLabel) floorLabel(scene, d.name, z.x, -FLOOR.d / 2 + 0.17, 7.5, 120, undefined, { y: 3.0, color: '#' + new THREE.Color(d.color).multiplyScalar(0.62).getHexString() });
+    if (z.wallLabel) floorLabel(scene, d.name, z.x, NORTH + 0.17, 7.5, 120, undefined, { y: 3.0, color: '#' + new THREE.Color(d.color).multiplyScalar(0.62).getHexString() });
     else floorLabel(scene, d.name, z.x, z.labelZ, Math.min(z.w - 1.4, 7.5), 120);
   }
 
@@ -176,9 +178,9 @@ export function buildOffice(scene) {
   for (const a of [0, 1.6, 3.2, 4.8]) cyl(0.35, 0.5, '#c46b5a', -6 + Math.cos(a) * 1.8, 0.25, 12.5 + Math.sin(a) * 1.8);
   floorLabel(scene, 'BREAK ROOM', 2.5, 10.5, 5.2, 70, INK);
 
-  // ---- research area (west wall): table + three animated screens
-  box(scene, 3.6, 0.1, 1.4, '#a98660', -20.5, 1.0, 11); box(scene, 0.1, 1.0, 1.2, '#8d6e4d', -22.1, 0.5, 11); box(scene, 0.1, 1.0, 1.2, '#8d6e4d', -18.9, 0.5, 11);
-  floorLabel(scene, 'RESEARCH', -20.5, 14.2, 5.2, 70, INK);
+  // ---- research area (west wall): a table under three animated screens, west of where the bots stand to read them
+  box(scene, 1.4, 0.1, 3.6, '#a98660', -26.6, 1.0, 9.5); box(scene, 1.2, 1.0, 0.1, '#8d6e4d', -26.6, 0.5, 7.9); box(scene, 1.2, 1.0, 0.1, '#8d6e4d', -26.6, 0.5, 11.1);
+  floorLabel(scene, 'RESEARCH', -25.6, SOUTH_LABEL_Z, 3.6, 70, INK);
   // bookshelf: shelves and spines painted on, so it costs one draw
   const books = canvasTex(128, 140, (ctx, W, H) => {
     ctx.fillStyle = '#7a5537'; ctx.fillRect(0, 0, W, H);
@@ -235,8 +237,8 @@ export function buildOffice(scene) {
   // ---- team board on the north wall: counts built only from the states bots report
   const board = canvasTex(1024, 512, () => {});
   const bm = new THREE.Mesh(new THREE.PlaneGeometry(8, 4), new THREE.MeshBasicMaterial({ map: board.tex, toneMapped: false }));
-  bm.position.set(19, 2.6, -FLOOR.d / 2 + 0.2); scene.add(bm);
-  box(scene, 8.3, 4.3, 0.1, '#1d222b', 19, 2.6, -FLOOR.d / 2 + 0.14);
+  bm.position.set(19, 2.6, NORTH + 0.2); scene.add(bm);
+  box(scene, 8.3, 4.3, 0.1, '#1d222b', 19, 2.6, NORTH + 0.14);
   function drawBoard(info) {
     const { ctx, tex } = board; const W = 1024, H = 512;
     ctx.fillStyle = '#10161f'; ctx.fillRect(0, 0, W, H);
@@ -275,7 +277,7 @@ export function buildOffice(scene) {
     const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.45, 20, 1, true), shadeMat); sh.position.set(x, 2.3, z); scene.add(sh);
     decal(poolMat, x, z, 4, 4);
   };
-  pendant(-6, 12.5, 2.6); pendant(-20.5, 11, 2.6); pendant(-24, -13.6, 2.4); pendant(0.8, 15.6, 2); pendant(4.2, 15.6, 2);
+  pendant(-6, 12.5, 2.6); pendant(-26.6, 9.5, 1.4); pendant(-24, -13.6, 2.4); pendant(0.8, 15.6, 2); pendant(4.2, 15.6, 2);
   floorLamp(27.2, -4.6); floorLamp(16.4, 8.6);
 
   // ---- windows: sky panes with a sun patch thrown onto the floor
@@ -292,7 +294,7 @@ export function buildOffice(scene) {
     const n = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
     decal(sunMat, x + n.x * 2.2, z + n.z * 2.2, 3 + Math.abs(n.z) * 1.5, 3 + Math.abs(n.x) * 1.5);
   };
-  const north = -FLOOR.d / 2 + 0.16, west = -FLOOR.w / 2 + 0.16;
+  const north = NORTH + 0.16, west = -FLOOR.w / 2 + 0.16;
   for (const x of [-16, -1.5, 5, 11]) window_(x, north, 0);   // clear of the Engineering wall label and the team board
   window_(west, -11.5, Math.PI / 2); window_(west, -1.4, Math.PI / 2);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MEETING, STAFF_ZONE, meetingStands, ZONES, awaySpots, breakSlots, desks, loungeSeats, meetingSeats, placeFor, researchSlots, route, staffDesks } from '../src/layout.js';
+import { MEETING, STAFF_ZONE, meetingStands, ZONES, awaySpots, breakSlots, desks, loungeSeats, meetingSeats, placeFor, researchSlots, route, seatStaff, staffDesks } from '../src/layout.js';
 import { PRESENCE, duration, hours, parseStaffHistory, parseStaffStatus, sinceCT, timeline } from '../src/staff.js';
 import { DEMO_STAFF, demoHistory, demoStatus } from '../src/staff-demo.js';
 import { TEAM } from '../src/team.js';
@@ -42,7 +42,7 @@ describe('where staff appear', () => {
     const things = staffDesks.flatMap((s) => [desk(s.desk), chair(s.seat)]);
     for (const t of things) expect(overlap(t, { ...STAFF_ZONE, w: STAFF_ZONE.w - 0.6, d: STAFF_ZONE.d - 0.6 }) && Math.abs(t.x - STAFF_ZONE.x) <= STAFF_ZONE.w / 2 && Math.abs(t.z - STAFF_ZONE.z) <= STAFF_ZONE.d / 2).toBe(true);
     for (let i = 0; i < things.length; i++) for (let j = i + 1; j < things.length; j++) expect(overlap(things[i], things[j])).toBe(false);
-    for (const z of [...Object.values(ZONES), MEETING, { x: -0.5, z: 13.3, w: 17, d: 7.4 }, { x: -8, z: 8, w: 0.8, d: 0.8 }]) expect(overlap(STAFF_ZONE, z)).toBe(false);   // plus the break-room tile and the plant
+    for (const z of [...Object.values(ZONES), MEETING, { x: -0.5, z: 13.3, w: 17, d: 7.4 }, { x: -8, z: 8, w: 0.8, d: 0.8 }, ...researchSlots.map((s) => ({ ...s, w: 0.72, d: 0.72 }))]) expect(overlap(STAFF_ZONE, z)).toBe(false);   // plus the break-room tile, the plant and the bots reading the research screens
     for (const b of TEAM) expect(overlap(STAFF_ZONE, desk(desks[b.id].desk))).toBe(false);
   });
 
@@ -58,7 +58,7 @@ describe('where staff appear', () => {
   describe('walking routes', () => {
     const BODY = 0.3;
     const furniture = [
-      { id: 'plant', x: -8, z: 8, w: 0.8, d: 0.8 }, { id: 'research table', x: -20.5, z: 11, w: 3.6, d: 1.4 }, { id: 'break table', x: -6, z: 12.5, w: 2.2, d: 2.2 },
+      { id: 'plant', x: -8, z: 8, w: 0.8, d: 0.8 }, { id: 'research table', x: -26.6, z: 9.5, w: 1.4, d: 3.6 }, { id: 'break table', x: -6, z: 12.5, w: 2.2, d: 2.2 },
       ...[0, 1.6, 3.2, 4.8].map((a) => ({ id: 'stool', x: -6 + Math.cos(a) * 1.8, z: 12.5 + Math.sin(a) * 1.8, w: 0.7, d: 0.7 })),
       { id: 'fridge', x: -3.6, z: 16.3, w: 1.2, d: 1 }, { id: 'counter', x: 2.5, z: 16.3, w: 9, d: 1 },
     ];   // as office.js draws them
@@ -87,7 +87,7 @@ describe('where staff appear', () => {
 
     it('walks staff to the Meeting Room, the break room and the lounge without crossing another staff desk or furniture', () => {
       staffDesks.forEach((s, i) => {
-        for (const to of [meetingSeats[0], meetingSeats[7], ...awaySpots, s.stand, loungeSeats[0]]) {
+        for (const to of [meetingSeats[0], meetingSeats[7], ...meetingStands, ...awaySpots, loungeSeats[0]]) {
           expect(crossed(s.seat, to, i), `desk ${i} out`).toEqual([]);
           expect(crossed(to, s.seat, i), `desk ${i} back`).toEqual([]);
         }
@@ -98,6 +98,25 @@ describe('where staff appear', () => {
       for (const b of TEAM.filter((t) => t.dept !== 'lead')) for (const to of [...breakSlots, ...researchSlots]) expect(crossed(loungeSeats[0], to), b.id).toEqual([]);
       for (const b of TEAM.filter((t) => t.dept !== 'lead')) expect(crossed(desks[b.id].seat, loungeSeats[0]), b.id).toEqual([]);
     });
+  });
+});
+
+describe('a full staff floor of 24 (synthetic people)', () => {
+  /** A /api/staff/status reply for Person 1 to Person n. @param {number} n @param {(i: number) => string} code */
+  const reply = (n, code) => ({ updatedAt: '2026-12-17T21:38:00.000Z', staff: Array.from({ length: n }, (_, i) => ({ slug: `person-${i + 1}`, name: `Person ${i + 1}`, role: 'Tester', code: code(i), since: null })) });
+  const CODES = Object.keys(PRESENCE);
+
+  it('gives each of 24 people a desk and chair of their own, none sliced off and none touching another', () => {
+    const seated = seatStaff(parseStaffStatus(reply(24, (i) => CODES[i % CODES.length])).staff);
+    expect(seated.map((s) => s.person.name)).toEqual(Array.from({ length: 24 }, (_, i) => `Person ${i + 1}`));
+    const boxes = seated.flatMap(({ seats }) => [desk(seats.desk), chair(seats.seat)]);
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(overlap(boxes[i], boxes[j]), `${i} / ${j}`).toBe(false);
+  });
+
+  it('lists a 25th person in the panel but has no desk to draw them at', () => {
+    const { staff } = parseStaffStatus(reply(25, () => 'busy'));
+    expect(staff).toHaveLength(25);
+    expect(seatStaff(staff).map((s) => s.person.name).at(-1)).toBe('Person 24');
   });
 });
 
