@@ -82,6 +82,12 @@ const parts = new Intl.DateTimeFormat('en-US', { timeZone: TIME_ZONE, hourCycle:
 
 /** "8:05 AM", Central time, or a dash. @param {string | null} iso */
 export const timeCT = (iso) => (iso ? clock.format(new Date(iso)) : '\u2013');
+const dayCT = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE });
+/** "8:05 AM", or "Tue, Dec 15, 8:05 AM" when it wasn't today in Central time. @param {string} iso @param {number} now */
+export const sinceCT = (iso, now) => {
+  const day = dayCT.format(new Date(iso));
+  return day === dayCT.format(new Date(now)) ? timeCT(iso) : `${dayLabel(day)}, ${timeCT(iso)}`;
+};
 /** Online hours as decimal hours, "7.5". @param {number} minutes */
 export const hours = (minutes) => (minutes / 60).toFixed(1);
 /** "1 h 20 m", "45 m" or "0 m". @param {number} minutes */
@@ -89,7 +95,7 @@ export function duration(minutes) {
   const h = Math.floor(minutes / 60), m = Math.round(minutes % 60);
   return h ? `${h} h ${m} m` : `${m} m`;
 }
-/** "Thu Dec 17" for a YYYY-MM-DD day. @param {string} day */
+/** "Thu, Dec 17" for a YYYY-MM-DD day. @param {string} day */
 export const dayLabel = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 
 /** Minutes after local midnight. @param {string} iso */
@@ -100,8 +106,9 @@ function minuteOfDay(iso) {
 
 /** Where each segment sits on a 24-hour bar, as percentages of the day. @param {ReadonlyArray<Segment>} segments */
 export function timeline(segments) {
-  return segments.map((s) => {
-    const start = minuteOfDay(s.start), end = Math.min(1440, start + (Date.parse(s.end) - Date.parse(s.start)) / 60_000);
+  return segments.map((s) => {   // wall-clock positions, so 23- and 25-hour days still fill midnight to midnight
+    const start = minuteOfDay(s.start), wallEnd = minuteOfDay(s.end);
+    const end = wallEnd === 0 ? 1440 : wallEnd > start ? wallEnd : Math.min(1440, start + (Date.parse(s.end) - Date.parse(s.start)) / 60_000);
     return { code: s.code, left: (start / 1440) * 100, width: ((end - start) / 1440) * 100 };
   }).filter((s) => s.width > 0);
 }

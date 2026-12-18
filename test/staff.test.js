@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MEETING, STAFF_ZONE, ZONES, awaySpots, breakSlots, desks, loungeSeats, meetingSeats, placeFor, researchSlots, route, staffDesks } from '../src/layout.js';
-import { PRESENCE, duration, hours, parseStaffHistory, parseStaffStatus, timeline } from '../src/staff.js';
+import { PRESENCE, duration, hours, parseStaffHistory, parseStaffStatus, sinceCT, timeline } from '../src/staff.js';
 import { DEMO_STAFF, demoHistory, demoStatus } from '../src/staff-demo.js';
 import { TEAM } from '../src/team.js';
 
@@ -48,7 +48,13 @@ describe('where staff appear', () => {
 
   describe('walking routes', () => {
     const BODY = 0.3;
-    const obstacles = staffDesks.flatMap((s, i) => [{ id: i, ...desk(s.desk) }, { id: i, ...chair(s.seat) }]);
+    const furniture = [
+      { id: 'plant', x: -8, z: 8, w: 0.8, d: 0.8 }, { id: 'research table', x: -20.5, z: 11, w: 3.6, d: 1.4 }, { id: 'break table', x: -6, z: 12.5, w: 2.2, d: 2.2 },
+      ...[0, 1.6, 3.2, 4.8].map((a) => ({ id: 'stool', x: -6 + Math.cos(a) * 1.8, z: 12.5 + Math.sin(a) * 1.8, w: 0.7, d: 0.7 })),
+      { id: 'fridge', x: -3.6, z: 16.3, w: 1.2, d: 1 }, { id: 'counter', x: 2.5, z: 16.3, w: 9, d: 1 },
+    ];   // as office.js draws them
+    /** @type {Array<{ id: string | number, x: number, z: number, w: number, d: number }>} */
+    const obstacles = [...staffDesks.flatMap((s, i) => [{ id: i, ...desk(s.desk) }, { id: i, ...chair(s.seat) }]), ...furniture];
     /** Staff desks a walk from A to B passes through, other than the walker's own. @param {any} A @param {any} B @param {number} [own] */
     function crossed(A, B, own) {
       const pts = [[A.x, A.z], ...route(A, B)], hits = new Set();
@@ -62,7 +68,15 @@ describe('where staff appear', () => {
       return [...hits];
     }
 
-    it('walks staff to the Meeting Room, the break room and the lounge without crossing another staff desk', () => {
+    it('walks staff to each break-room spot without passing through anyone standing at another', () => {
+      awaySpots.forEach((to, i) => {
+        const pts = [[staffDesks[0].seat.x, staffDesks[0].seat.z], ...route(staffDesks[0].seat, to)];
+        const along = pts.slice(1).flatMap(([x1, z1], k) => { const [x0, z0] = pts[k]; return Array.from({ length: 101 }, (_, t) => [x0 + (x1 - x0) * t / 100, z0 + (z1 - z0) * t / 100]); });
+        for (const [j, o] of awaySpots.entries()) if (j !== i) for (const [x, z] of along) expect(Math.hypot(x - o.x, z - o.z), `spot ${i} via ${j}`).toBeGreaterThan(0.72);
+      });
+    });
+
+    it('walks staff to the Meeting Room, the break room and the lounge without crossing another staff desk or furniture', () => {
       staffDesks.forEach((s, i) => {
         for (const to of [meetingSeats[0], meetingSeats[7], ...awaySpots, s.stand, loungeSeats[0]]) {
           expect(crossed(s.seat, to, i), `desk ${i} out`).toEqual([]);
@@ -94,6 +108,18 @@ describe('history', () => {
     expect(work.width).toBeCloseTo(33.333, 2);
     expect(late.left + late.width).toBeCloseTo(100, 5);
     expect([hours(450), hours(0), duration(80), duration(45)]).toEqual(['7.5', '0.0', '1 h 20 m', '45 m']);
+  });
+
+  it('fills midnight to midnight on the 23- and 25-hour daylight-saving days', () => {
+    const at = (/** @type {any[]} */ s) => s.map((x) => [x.code, Math.round(x.left * 14.4), Math.round((x.left + x.width) * 14.4)]);
+    expect(at(timeline([{ code: 'available', start: '2027-03-14T06:00:00Z', end: '2027-03-15T05:00:00Z' }]))).toEqual([['available', 0, 1440]]);
+    expect(at(timeline([{ code: 'offline', start: '2027-03-14T06:00:00Z', end: '2027-03-14T13:00:00Z' }, { code: 'busy', start: '2027-03-14T13:00:00Z', end: '2027-03-14T22:00:00Z' }]))).toEqual([['offline', 0, 480], ['busy', 480, 1020]]);
+    expect(at(timeline([{ code: 'busy', start: '2027-11-07T05:00:00Z', end: '2027-11-08T06:00:00Z' }]))).toEqual([['busy', 0, 1440]]);
+  });
+
+  it('dates a "since" time that was not today', () => {
+    expect(sinceCT('2026-12-17T20:00:00Z', NOW)).toBe('2:00 PM');
+    expect(sinceCT('2026-12-15T20:00:00Z', NOW)).toBe('Tue, Dec 15, 2:00 PM');
   });
 });
 
