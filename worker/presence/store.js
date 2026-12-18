@@ -1,5 +1,5 @@
-// PresenceStore: staff Teams presence in one SQLite Durable Object. Only Entra user ids, codes and times are stored;
-// names stay in the Worker's roster and never reach this object.
+// PresenceStore: staff Teams presence in one SQLite Durable Object. Only Entra user ids, codes, times and the daily
+// rollups made from them are stored; names stay in the Worker's roster and never reach this object.
 import { DurableObject } from 'cloudflare:workers';
 import { fetchPresencesByUserIds } from './graph.js';
 import { RETENTION_DAYS, addDays, dailyRollup, dayOf, recordTransitions, startOfDay } from './history.js';
