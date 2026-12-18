@@ -143,6 +143,10 @@ describe('manager routes', () => {
     }
   });
 
+  it('403s a look-alike address that only Unicode case folding would match', async () => {
+    await expectError(await call('/api/staff/history', { jwt: await token({ claims: { email: '\u212Aate@example.com' } }), env: { ...env, MANAGER_EMAILS: 'kate@example.com' } }), 403);
+  });
+
   it.each([undefined, '', ' , '])('403s everyone when MANAGER_EMAILS is %j', async (MANAGER_EMAILS) => {
     await expectError(await call('/api/staff/history', { jwt: await token({ claims: { email: MANAGER } }), env: { ...env, MANAGER_EMAILS } }), 403);
   });
@@ -156,6 +160,7 @@ describe('configuration', () => {
     ['a look-alike team domain', { ACCESS_TEAM_DOMAIN: `${TEAM}.example.net` }],
     ['a team domain with a path', { ACCESS_TEAM_DOMAIN: `https://${TEAM}/certs` }],
     ['a team domain over http', { ACCESS_TEAM_DOMAIN: `http://${TEAM}` }],
+    ['a team domain that is only a hyphen', { ACCESS_TEAM_DOMAIN: '-.cloudflareaccess.com' }],
     ['no AUD', { ACCESS_AUD: undefined }],
     ['a blank AUD', { ACCESS_AUD: '  ' }],
     ['an AUD that is a URL', { ACCESS_AUD: `https://${TEAM}` }],

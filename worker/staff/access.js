@@ -7,7 +7,7 @@
 export const MAX_TOKEN_LENGTH = 8192;
 export const JWKS_TTL_MS = 10 * 60_000;
 export const KID_REFETCH_MS = 60_000;
-const TEAM_DOMAIN = /^[a-z0-9-]+\.cloudflareaccess\.com$/;
+const TEAM_DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$/;
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 const AUD = SEGMENT;
 const RS256 = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
@@ -23,10 +23,12 @@ export function parseAccessConfig(env) {
   return TEAM_DOMAIN.test(teamDomain) && AUD.test(aud) ? { ok: true, teamDomain, aud } : { ok: false };
 }
 
+/** ASCII-only, so a look-alike such as U+212A KELVIN SIGN never folds into a manager's address. @param {string} s */
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 /** @param {{ MANAGER_EMAILS?: string }} env @returns {Set<string>} */
-export const managerEmails = (env) => new Set((env.MANAGER_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
+export const managerEmails = (env) => new Set((env.MANAGER_EMAILS ?? '').split(',').map((e) => asciiLower(e.trim())).filter(Boolean));
 /** @param {{ MANAGER_EMAILS?: string }} env @param {string} email */
-export const isManager = (env, email) => managerEmails(env).has(email.toLowerCase());
+export const isManager = (env, email) => managerEmails(env).has(asciiLower(email));
 
 /** @param {string} s @returns {Uint8Array | null} */
 function base64url(s) {
