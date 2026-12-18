@@ -71,7 +71,7 @@ export function dayOf(at, timeZone = TIME_ZONE) {
 }
 
 /** @param {string} day @param {number} n */
-const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+export const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 /** @param {number} t */
 const iso = (t) => new Date(t).toISOString();
 
