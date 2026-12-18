@@ -7,7 +7,7 @@
   "description": "A live 3D virtual office for your team of AI bots. Runs in the browser, no keys needed.",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --mode staff",
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json && tsc -p src/tsconfig.json && tsc -p worker/tsconfig.json",
