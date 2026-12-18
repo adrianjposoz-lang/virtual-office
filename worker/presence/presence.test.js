@@ -9,9 +9,9 @@ const CREDS = { tenantId: '11111111-1111-4111-8111-111111111111', clientId: '222
 const TOKEN_URL = `https://login.microsoftonline.com/${CREDS.tenantId}/oauth2/v2.0/token`;
 
 describe('presenceCode and toPresence', () => {
-  it('maps all 11 Graph availability values onto the five codes', () => {
+  it('maps all 13 Graph availability values onto the five codes', () => {
     const expected = {
-      Available: 'available', Away: 'away', BeRightBack: 'away', Busy: 'busy', DoNotDisturb: 'busy', Focusing: 'busy',
+      Available: 'available', AvailableIdle: 'away', Away: 'away', BeRightBack: 'away', Busy: 'busy', BusyIdle: 'busy', DoNotDisturb: 'busy', Focusing: 'busy',
       InACall: 'in_meeting', InAMeeting: 'in_meeting', Offline: 'offline', Presenting: 'in_meeting', PresenceUnknown: 'offline',
     };
     for (const [availability, code] of Object.entries(expected)) {
@@ -25,6 +25,7 @@ describe('presenceCode and toPresence', () => {
     expect(presenceCode('Busy', 'InACall')).toBe('in_meeting');
     expect(presenceCode('Busy', 'InAConferenceCall')).toBe('in_meeting');
     expect(presenceCode('DoNotDisturb', 'Presenting')).toBe('in_meeting');
+    expect(presenceCode('BusyIdle', 'InAMeeting')).toBe('in_meeting');
     expect(presenceCode('Busy', 'Busy')).toBe('busy');
   });
 

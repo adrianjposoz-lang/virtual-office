@@ -15,7 +15,7 @@ Deploy with `npx wrangler deploy --config worker/wrangler.toml`. The first API d
 
 ## Staff presence
 
-The `*/2 * * * *` cron polls Microsoft Graph for the Teams presence of a fixed roster into one SQLite Durable Object (`PresenceStore`). It stores only Entra user ids, one of five codes (`available`, `busy`, `in_meeting`, `away`, `offline`) and times. Status messages and every other Graph field are dropped before storage, and names stay in the roster.
+The `*/2 * * * *` cron polls Microsoft Graph for the Teams presence of a fixed roster into one SQLite Durable Object (`PresenceStore`). It stores only Entra user ids, one of five codes (`available`, `busy`, `in_meeting`, `away`, `offline`) and times. Graph's idle values count as `away` (`AvailableIdle`) and `busy` (`BusyIdle`). Status messages and every other Graph field are dropped before storage, and names stay in the roster.
 
 - `GET /api/staff/status` returns `{updatedAt, staff: [{slug, name, role, code, since}]}` in roster order. `updatedAt` is the last poll that got any presence back. Someone not seen yet has `code: null, since: null`.
 - `GET /api/staff/history?days=N` returns `{updatedAt, timeZone: "America/Chicago", days, staff: [{slug, name, role, days: [{day, firstSeenAt, lastSeenAt, onlineMinutes, meetingMinutes, segments: [{code, start, end}]}]}]}` with one entry per local day, oldest first, ending today. `days` is 1 to 30 (default 30). `onlineMinutes` is time signed in to Teams, not hours worked.
