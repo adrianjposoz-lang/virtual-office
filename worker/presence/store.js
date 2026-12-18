@@ -121,8 +121,11 @@ export class PresenceStore extends DurableObject {
         if (prev !== null && now - prev > STALE_AFTER_MS) {
           for (const r of /** @type {Array<{ user_id: string }>} */ (sql.exec("SELECT user_id FROM latest WHERE code != 'offline'").toArray())) write(r.user_id, 'offline', prev);
         }
+        // Only failedUserIds are unknown: anyone else a successful poll leaves out is offline, as PresenceUnknown is.
+        const reported = new Set([...presences.map((p) => p.userId), ...failedUserIds]);
+        const omitted = userIds.filter((id) => !reported.has(id)).map((userId) => ({ userId, code: /** @type {PresenceCode} */ ('offline') }));
         const latest = /** @type {Array<{ user_id: string, code: PresenceCode }>} */ (sql.exec('SELECT user_id, code FROM latest').toArray());
-        const { transitions } = recordTransitions(new Map(latest.map((r) => [r.user_id, r.code])), presences, iso(now));
+        const { transitions } = recordTransitions(new Map(latest.map((r) => [r.user_id, r.code])), [...presences, ...omitted], iso(now));
         for (const t of transitions) write(t.userId, t.code, now);
         sql.exec("INSERT OR REPLACE INTO meta VALUES ('polled_at', ?)", String(now));
         changed = transitions.length;

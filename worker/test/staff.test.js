@@ -139,8 +139,21 @@ describe('staff poll', () => {
     await tick(t);
     graph.reply = [presence(1, 'Offline')];
     await tick(t - 2 * MIN);
-    expect((await dump()).transitions).toEqual([{ user_id: guid(1), code: 'available', changed_at: t }]);
+    expect((await dump()).transitions).toEqual([['available', 1], ['offline', 2], ['offline', 3]].map(([code, n]) => ({ user_id: guid(+n), code, changed_at: t })));
     expect((await getJson('/api/staff/status')).updatedAt).toBe(iso(t));
+  });
+
+  it('records anyone a successful poll leaves out as offline, once', async () => {
+    const { graph } = mockGraph([presence(1, 'Available'), presence(2, 'Busy')]);
+    const t = Date.now() - 4 * MIN;
+    await tick(t);
+    graph.reply = [presence(1, 'Available')];
+    await tick(t + 2 * MIN);
+    await tick(t + 4 * MIN);
+    expect((await dump()).transitions).toEqual([
+      { user_id: guid(1), code: 'available', changed_at: t }, { user_id: guid(2), code: 'busy', changed_at: t }, { user_id: guid(3), code: 'offline', changed_at: t },
+      { user_id: guid(2), code: 'offline', changed_at: t + 2 * MIN },
+    ]);
   });
 
   it('after more than 10 minutes without a successful poll, records everyone still online as offline from the last one', async () => {
@@ -211,12 +224,12 @@ describe('retention', () => {
     graph.tokenStatus = 200;
     await tick(now + 1);
     expect(graph.sent).toHaveLength(1);
-    expect((await dump()).transitions).toEqual(expected);
+    expect((await dump()).transitions).toEqual([...expected, { user_id: guid(3), code: 'offline', changed_at: now + 1 }]);
   });
 });
 
 describe('GET /api/staff/status', () => {
-  it('serves the roster in order with code and since, uncached and open to any origin, and null for someone never seen', async () => {
+  it('serves the roster in order with code and since, uncached and open to any origin, and offline for someone Graph leaves out', async () => {
     const { graph } = mockGraph([presence(2, 'Busy', 'InAMeeting'), presence(1, 'Available')]);
     const t = Date.now() - 4 * MIN;
     await tick(t);
@@ -232,7 +245,7 @@ describe('GET /api/staff/status', () => {
       staff: [
         { slug: 'person-a', name: 'Test Person A', role: 'Test Role A', code: 'away', since: iso(t + 2 * MIN) },
         { slug: 'person-b', name: 'Test Person B', role: 'Test Role B', code: 'in_meeting', since: iso(t) },
-        { slug: 'person-c', name: 'Test Person C', role: '', code: null, since: null },
+        { slug: 'person-c', name: 'Test Person C', role: '', code: 'offline', since: iso(t) },
       ],
     });
     expect(text).not.toMatch(LEAK);
@@ -263,7 +276,7 @@ describe('GET /api/staff/history', () => {
       segments: [{ code: 'available', start: iso(at(9)), end: iso(at(10)) }, { code: 'in_meeting', start: iso(at(10)), end: iso(at(11)) }],
     });
     expect(days.map((/** @type {any} */ d) => d.day)).toEqual([...new Set(days.map((/** @type {any} */ d) => d.day))].sort());
-    expect(body.staff[1].days.every((/** @type {any} */ d) => d.firstSeenAt === null && d.onlineMinutes === 0 && d.segments.length === 0)).toBe(true);
+    expect(body.staff[1].days.every((/** @type {any} */ d) => d.firstSeenAt === null && d.onlineMinutes === 0 && d.segments.every((/** @type {any} */ s) => s.code === 'offline'))).toBe(true);
     expect(text).not.toMatch(LEAK);
   });
 
