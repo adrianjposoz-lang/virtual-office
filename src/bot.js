@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { desks, loungeSeats, meetingSeats, meetingStands, awaySpots, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S, CORRIDOR_X, SOFAS } from './layout.js';
+import { desks, loungeSeats, meetingSeats, meetingStands, awaySpots, doorQueue, route, placeFor, lingering, AISLE_N, AISLE_S, CORRIDOR_X, SOFAS, STAFF_ZONE } from './layout.js';
 import { lineFor } from '../shared/status.js';
 import { canRoam } from './ambient.js';
 
@@ -137,14 +137,23 @@ export class Bot {
     switch (this.spot) {
       case 'desk': return this.seats.seat;
       case 'door': return doorQueue[Bot.queueRank(this)] ?? this.seats.seat;
-      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat') ?? Bot.claim(meetingStands, 'meetingSeat')) ?? this.seats.seat;
-      case 'away': return this.awaySpot ??= Bot.claim(awaySpots, 'awaySpot');
+      case 'meeting': return (this.meetingSeat ??= Bot.claim(meetingSeats, 'meetingSeat', this) ?? Bot.claim(meetingStands, 'meetingSeat', this)) ?? this.seats.seat;
+      case 'away': return (this.awaySpot ??= Bot.claim(awaySpots, 'awaySpot', this))
+        ?? (this.group.visible && Bot.all.filter((b) => Bot.holding(b, 'awaySpot')).length < awaySpots.length ? this.dest ?? this.seats.seat : null);   // wait where you are while someone leaves a spot
       case 'hidden': return null;
       default: return loungeSeats[this.index];
     }
   }
-  /** @param {any[]} seats @param {'meetingSeat' | 'awaySpot'} key */
-  static claim(seats, key) { const used = new Set(Bot.all.map((b) => b[key]).filter(Boolean)); return seats.find((s) => !used.has(s)) ?? null; }
+  /** The spot a bot holds, while its status still wants one. @param {any} b @param {'meetingSeat' | 'awaySpot'} key */
+  static holding(b, key) { return b.spot === (key === 'meetingSeat' ? 'meeting' : 'away') ? b[key] : null; }
+  /**
+   * The first spot nobody holds and nobody else still stands on: a holder whose status just changed keeps its spot until it arrives where it is going.
+   * @param {any[]} seats @param {'meetingSeat' | 'awaySpot'} key @param {Bot} bot
+   */
+  static claim(seats, key, bot) {
+    const used = new Set(Bot.all.flatMap((b) => (b === bot ? [] : [Bot.holding(b, key), b.loc])));
+    return seats.find((s) => !used.has(s)) ?? null;
+  }
   /** Place in the knock queue: first come, first at the door. */
   static queueRank(bot) { return Bot.all.filter((b) => b.spot === 'door').sort((a, b) => a.waitSince - b.waitSince || a.index - b.index).indexOf(bot); }
   /** Bots walking for a real reason; ambient trips never hold one of these back. */
@@ -158,6 +167,7 @@ export class Bot {
     let from = { x: this.x, z: this.z, aisle: this.loc?.aisle ?? AISLE_S, area: this.loc?.area ?? 'lounge', gapZ: this.loc?.gapZ, via: this.loc?.via };
     if (this.path.length) from = { x: this.x, z: this.z, area: 'free', gapZ: undefined, via: undefined, aisle: Math.abs(this.z - AISLE_N) < Math.abs(this.z - AISLE_S) ? AISLE_N : AISLE_S };
     if (this.path.length && this.x > CORRIDOR_X + 1 && this.z > LOUNGE_GAPS[0] - 1) from = { ...from, area: 'lounge', gapZ: LOUNGE_GAPS.reduce((a, g) => (Math.abs(g - this.z) < Math.abs(a - this.z) ? g : a)) };   // leave the lounge between sofa rows
+    if (this.path.length && Math.abs(this.x - STAFF_ZONE.x) < STAFF_ZONE.w / 2 && Math.abs(this.z - STAFF_ZONE.z) < STAFF_ZONE.d / 2) from = { ...from, via: [this.dest, this.loc].find((p) => p?.area === 'staff')?.via };   // leave the staff desks down the walkway, not across them
     this.path = route(from, P).map(([x, z]) => new THREE.Vector3(x, 0, z));
     this.dest = P; this.sitting = false; this.arrivedFace = undefined;
   }
