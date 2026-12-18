@@ -12,3 +12,33 @@ Keeps the latest status code for each bot. One Durable Object per team (`StatusS
 Config: `wrangler.toml`. Tests: `worker/test/` (run with `npm test`; they use the real Workers runtime through `@cloudflare/vitest-plugin`). Local run: `npm run worker:dev` with `KEYS` in `worker/.dev.vars`.
 
 Deploy with `npx wrangler deploy --config worker/wrangler.toml`. The first API deploy recorded no Durable Object migration tag, so `wrangler.toml` lists only the migration that adds `Guard`.
+
+## Staff view (private)
+
+`worker/staff/` is a second Worker, `virtual-office-staff`, that serves the staff page (`staff/`). Cloudflare Access on `workers.dev` guards a whole Worker, every path, and `virtual-office-status` must stay public for bot pings and the public page, so the staff view has its own Worker. It shares no code with `worker/index.js` and never serves bot data.
+
+- Build with `npm run build` (`dist` for Pages, `dist-staff` for this Worker), then deploy with `npx wrangler deploy --config worker/staff/wrangler.toml`.
+- Turn on Access: Workers & Pages > `virtual-office-staff` > Settings > Domains & Routes > `workers.dev` > Enable Cloudflare Access, then Manage Cloudflare Access.
+- Policy: Allow, Include the Microsoft Entra ID group for staff. Add Microsoft Entra ID as a login method first (Zero Trust > Settings > Authentication). Anyone the policy lets in counts as staff.
+- From the Access application, copy the team domain and the Application Audience (AUD) tag, then set the secrets:
+
+```bash
+npx wrangler secret put ACCESS_TEAM_DOMAIN --config worker/staff/wrangler.toml   # <team>.cloudflareaccess.com
+npx wrangler secret put ACCESS_AUD --config worker/staff/wrangler.toml           # <aud-tag>
+npx wrangler secret put MANAGER_EMAILS --config worker/staff/wrangler.toml       # manager@example.com (comma-separated)
+```
+
+- The Worker checks Access's `Cf-Access-Jwt-Assertion` on every request, assets included: RS256 against `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` (cached 10 minutes), then issuer, AUD, expiry and email. Every response is `cache-control: private, no-store` with no CORS headers.
+
+| Request | Result |
+|---|---|
+| `ACCESS_TEAM_DOMAIN` or `ACCESS_AUD` unset or malformed | 503 |
+| A foreign `Origin` header | 403 |
+| No Access token | 401 |
+| A bad, expired, wrong-issuer or wrong-AUD token | 403 |
+| Access certs unreachable | 503 |
+| `/api/staff/history` from an email not in `MANAGER_EMAILS` | 403 |
+| Staff: `/staff/`, `GET /api/staff/status`. Managers also: `GET /api/staff/history` | 200 |
+| Any path outside `/staff` and `/api/staff` | 404 |
+
+Never enable Access on `virtual-office-status`: the bots and the public page would lose the feed. Tests: `worker/staff/test/` (`npm test` builds the staff page first).
