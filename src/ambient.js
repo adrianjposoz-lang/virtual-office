@@ -16,7 +16,10 @@ const MAX_ROAMING = 3;   // and only while at most one other bot is walking, so 
 const GAP_MS = 1500;   // at most one new activity this often, so a returning tab doesn't start a crowd at once
 const spot = (x, z, face, aisle) => ({ x, z, face, sit: false, aisle, area: 'ambient' });
 const WINDOW = spot(-26.3, -0.9, FACE.west, AISLE_S);
-const WANDER = [spot(-6.5, 6.5, FACE.south, AISLE_S), spot(-1, 7, FACE.east, AISLE_S), spot(8, 6.5, FACE.west, AISLE_S), spot(-23.8, 7.5, FACE.west, AISLE_S)];   // clear of the staff desks
+const WANDER = [spot(-13, 6.5, FACE.south, AISLE_S), spot(-1, 7, FACE.east, AISLE_S), spot(8, 6.5, FACE.west, AISLE_S), spot(-16, 8.5, FACE.west, AISLE_S)];
+/** Floor rectangles idle bots keep out of, such as the staff desks while anyone sits there. @type {Array<{ x: number, z: number, w: number, d: number }>} */
+export const keepOut = [];
+const clear = (loc) => !keepOut.some((r) => Math.abs(loc.x - r.x) < r.w / 2 && Math.abs(loc.z - r.z) < r.d / 2);
 
 // Stand in the walkway just in front of a seated friend's sofa, facing them.
 const beside = (seat) => ({ x: seat.x, z: seat.z + 1.5, face: FACE.north, sit: false, aisle: AISLE_S, area: 'lounge', gapZ: seat.z + 1.5 });
@@ -25,7 +28,7 @@ const beside = (seat) => ({ x: seat.x, z: seat.z + 1.5, face: FACE.north, sit: f
 const ACTIVITIES = {
   chat:    { weight: 3, plan: (b, free, rand) => { const o = pickFrom(free.filter((o) => o !== b && o.sitting && o.loc?.area === 'lounge'), rand); return o && { loc: beside(o.loc), seconds: 7 + rand() * 5, partner: o }; } },
   coffee:  { weight: 2, plan: (_b, _f, rand, open) => { const loc = pickFrom(breakSlots.filter(open), rand); return loc && { loc, seconds: 4 + rand() * 4 }; } },
-  wander:  { weight: 2, plan: (_b, _f, rand, open) => { const loc = pickFrom(WANDER.filter(open), rand); return loc && { loc, seconds: 1.5 + rand() * 2.5 }; } },
+  wander:  { weight: 2, plan: (_b, _f, rand, open) => { const loc = pickFrom(WANDER.filter((l) => open(l) && clear(l)), rand); return loc && { loc, seconds: 1.5 + rand() * 2.5 }; } },
   window:  { weight: 1.5, plan: (_b, _f, rand, open) => open(WINDOW) && { loc: WINDOW, seconds: 5 + rand() * 4 } },
   stretch: { weight: 2, plan: (b, _f, rand) => ({ loc: b.dest, seconds: 2.5 + rand() * 1.5 }) },
 };

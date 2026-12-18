@@ -65,18 +65,19 @@ export const doorQueue = [[-19.3, -6.45], [-22.5, -5.1], [-24, -5.1], [-25.5, -5
   .map(([x, z], i) => ({ x, z, face: FACE.north, sit: false, aisle: AISLE_N, area: 'door', knock: i === 0 }));
 
 // Staff desks: the open floor south of Sales, between the research table and the break room. Two rows face each other;
-// the back row is reached down the gaps between desks. Filled west to east, front row first.
+// the back row is reached down the gap west of each desk (the east end has a plant). Filled west to east, front row first.
 export const STAFF_ZONE = { x: -15.6, z: 7.1, w: 15.2, d: 6.2 };
 /** @type {Array<{ desk: { x: number, z: number }, seat: any, stand: any }>} */
 export const staffDesks = [];
 for (const back of [false, true]) for (let c = 0; c < 6; c++) {
   const x = -21.6 + 2.4 * c, deskZ = back ? 7.6 : 6.6, seatZ = back ? 9.5 : 4.7;
   staffDesks.push({ desk: { x, z: deskZ },
-    seat:  { x, z: seatZ, face: back ? FACE.north : FACE.south, sit: true, drop: 0.1, aisle: AISLE_S, area: 'staff', via: back ? [[x + 1.2, seatZ]] : null },
-    stand: { x: x + 1.2, z: back ? 8.6 : 5.6, face: FACE.west, sit: false, aisle: AISLE_S, area: 'stand', via: back ? [[x + 1.2, 8.6]] : null } });
+    seat:  { x, z: seatZ, face: back ? FACE.north : FACE.south, sit: true, drop: 0.1, aisle: AISLE_S, area: 'staff', via: back ? [[x - 1.2, seatZ]] : null },
+    stand: back ? { x: x - 1.2, z: 8.6, face: FACE.east, sit: false, aisle: AISLE_S, area: 'stand', via: [[x - 1.2, 8.6]] } : { x: x + 1.2, z: 5.6, face: FACE.west, sit: false, aisle: AISLE_S, area: 'stand', via: null } });
 }
-// Staff who are Away stand around the break-room table and counter; anyone past these waits beside their desk.
-export const awaySpots = [[-4.1, 10.6, FACE.west], [-4.1, 14.4, FACE.west], [-1.8, 12.5, FACE.west], [-2, 15.1, FACE.south], [5.9, 15.1, FACE.south], [-0.4, 10.9, FACE.west]]
+// Staff who are Away stand around the break-room table and by the water cooler; anyone past these waits beside their desk.
+// Each spot has its own column, so walking straight down to one never passes through another.
+export const awaySpots = [[-5.2, 9.9, FACE.south], [-4, 10.6, FACE.west], [-2.8, 14.2, FACE.west], [-1.6, 12.5, FACE.west], [5.9, 15.1, FACE.south], [6.8, 13.6, FACE.south]]
   .map(([x, z, face]) => ({ x, z, face, sit: false, aisle: AISLE_S, area: 'break' }));
 
 // Coffee machine spots (break room) and research-screen spots
