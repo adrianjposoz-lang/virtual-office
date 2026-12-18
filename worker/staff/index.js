@@ -34,12 +34,12 @@ async function respond(request, env) {
   if (!isStaffPath(url.pathname)) return fail(404, 'not found');
   const cfg = parseAccessConfig(env);
   if (!cfg.ok) return fail(503, 'staff access is not configured');
-  const origin = request.headers.get('origin');
-  if (origin !== null && origin !== url.origin) return fail(403, 'cross-origin requests are not allowed');
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!token) return fail(401, 'sign in through Cloudflare Access');
   const who = await verifyAccessJwt(token, cfg, Date.now());
   if (!who.ok) return fail(who.status, who.status === 503 ? 'sign-in cannot be checked right now' : 'sign-in is not valid');
+  const origin = request.headers.get('origin');
+  if (origin !== null && origin !== url.origin) return fail(403, 'cross-origin requests are not allowed');
   const route = ROUTES.find((r) => r.match(url.pathname));
   if (!route) return fail(404, 'not found');
   if (!HAS_ROLE[route.role](env, who.email)) return fail(403, 'not allowed');

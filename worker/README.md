@@ -33,10 +33,10 @@ npx wrangler secret put MANAGER_EMAILS --config worker/staff/wrangler.toml      
 | Request | Result |
 |---|---|
 | `ACCESS_TEAM_DOMAIN` or `ACCESS_AUD` unset or malformed | 503 |
-| A foreign `Origin` header | 403 |
 | No Access token | 401 |
 | A bad, expired, wrong-issuer or wrong-AUD token | 403 |
 | Access certs unreachable | 503 |
+| A valid token with a foreign `Origin` header | 403 |
 | `/api/staff/history` from an email not in `MANAGER_EMAILS` | 403 |
 | Staff: `/staff/`, `GET /api/staff/status`. Managers also: `GET /api/staff/history` | 200 |
 | Any path outside `/staff` and `/api/staff` | 404 |

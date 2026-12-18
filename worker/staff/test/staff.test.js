@@ -92,6 +92,10 @@ describe('invalid tokens', () => {
   it.each(['https://evil.example', 'null', 'http://virtual-office-staff.example.workers.dev'])('403s a valid token sent from origin %s', async (origin) => {
     await expectError(await call('/api/staff/status', { jwt: await token(), headers: { origin } }), 403);
   });
+
+  it('still 401s a foreign origin that sends no token', async () => {
+    await expectError(await call('/api/staff/status', { headers: { origin: 'https://evil.example' } }), 401);
+  });
 });
 
 describe('signed in', () => {
