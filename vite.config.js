@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { defineConfig } from 'vite';
 
 // GitHub Pages can't send headers, so the production build carries the policy as a meta tag.
-// connect-src must list every feed the page reads (src/main.js WORKER_FEED and GITHUB_FEED).
+// connect-src must list every feed the page reads (src/main.js WORKER, for /status.json and /api/staff/*, and GITHUB_FEED).
 const FEED_ORIGINS = ['https://virtual-office-status.adrianposoz.workers.dev', 'https://raw.githubusercontent.com'];
 
 /** @returns {import('vite').Plugin} */
