@@ -308,6 +308,19 @@ describe('routes', () => {
     expect((await post({ percentLeft: 50 }, { path: '/usage' })).status).toBe(404);
   });
 
+  it.each(['/staff/', '/api/staff/status', '/api/staff/history'])('has no staff route at %s', async (path) => {
+    expect((await exports.default.fetch(`${BASE}${path}`)).status).toBe(404);
+  });
+
+  it('serves only the public feed fields', async () => {
+    await post({ bot: 'cloud-1', code: 'building', pr: 'leadbase #159' });
+    await post({ bot: 'grace', code: 'handing_off', handoffTo: 'nora' });
+    const feed = await getFeed();
+    expect(Object.keys(feed).sort()).toEqual(['bots', 'lastReportAt', 'team', 'updatedAt']);
+    expect(feed.bots).toHaveLength(2);
+    for (const b of feed.bots) expect(Object.keys(b).sort()).toEqual(['bot', 'code', 'handoffTo', 'lastWorkAt', 'pr', 'updatedAt']);
+  });
+
   it('does not allow cross-origin POSTs with credentials', async () => {
     const r = await exports.default.fetch(`${BASE}/status`, { method: 'OPTIONS' });
     expect(r.headers.get('access-control-allow-headers')).not.toMatch(/authorization/i);
