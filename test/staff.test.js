@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MEETING, STAFF_ZONE, meetingStands, ZONES, awaySpots, breakSlots, desks, loungeSeats, meetingSeats, placeFor, researchSlots, route, seatStaff, staffDesks } from '../src/layout.js';
+import { MEETING, STAFF_DESK_W, STAFF_ZONE, meetingStands, ZONES, awaySpots, breakSlots, desks, loungeSeats, meetingSeats, placeFor, researchSlots, route, seatStaff, staffDesks } from '../src/layout.js';
 import { PRESENCE, duration, hours, parseStaffHistory, parseStaffStatus, sinceCT, timeline } from '../src/staff.js';
 import { DEMO_STAFF, demoHistory, demoStatus } from '../src/staff-demo.js';
 import { TEAM } from '../src/team.js';
@@ -10,7 +10,7 @@ const STAFF = { staff: true };
 const overlap = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.z - b.z) < (a.d + b.d) / 2;
 /** @param {{ x: number, z: number }} p */
 const chair = (p) => ({ x: p.x, z: p.z, w: 0.8, d: 0.9 });
-const desk = (/** @type {{ x: number, z: number }} */ p, w = 1.6) => ({ x: p.x, z: p.z, w, d: 1 });
+const desk = (/** @type {{ x: number, z: number }} */ p, w = STAFF_DESK_W) => ({ x: p.x, z: p.z, w, d: 1 });
 
 describe('parseStaffStatus', () => {
   it('keeps each valid person and only the fields the page shows', () => {
@@ -43,7 +43,7 @@ describe('where staff appear', () => {
     for (const t of things) expect(overlap(t, { ...STAFF_ZONE, w: STAFF_ZONE.w - 0.6, d: STAFF_ZONE.d - 0.6 }) && Math.abs(t.x - STAFF_ZONE.x) <= STAFF_ZONE.w / 2 && Math.abs(t.z - STAFF_ZONE.z) <= STAFF_ZONE.d / 2).toBe(true);
     for (let i = 0; i < things.length; i++) for (let j = i + 1; j < things.length; j++) expect(overlap(things[i], things[j])).toBe(false);
     for (const z of [...Object.values(ZONES), MEETING, { x: -0.5, z: 13.3, w: 17, d: 7.4 }, { x: -8, z: 8, w: 0.8, d: 0.8 }, ...researchSlots.map((s) => ({ ...s, w: 0.72, d: 0.72 }))]) expect(overlap(STAFF_ZONE, z)).toBe(false);   // plus the break-room tile, the plant and the bots reading the research screens
-    for (const b of TEAM) expect(overlap(STAFF_ZONE, desk(desks[b.id].desk))).toBe(false);
+    for (const b of TEAM) expect(overlap(STAFF_ZONE, desk(desks[b.id].desk, 1.6))).toBe(false);
   });
 
   it('lets five more stand in the Meeting Room once its eight chairs are taken, clear of the chairs and the table', () => {
@@ -56,33 +56,36 @@ describe('where staff appear', () => {
   });
 
   describe('walking routes', () => {
-    const BODY = 0.3;
+    // A walking figure's arms reach 0.62 m either side of its path (1.24 m across); its body reaches 0.3 m ahead and behind.
+    const ARMS = 0.62, BODY = 0.3;
     const furniture = [
-      { id: 'plant', x: -8, z: 8, w: 0.8, d: 0.8 }, { id: 'research table', x: -26.6, z: 9.5, w: 1.4, d: 3.6 }, { id: 'break table', x: -6, z: 12.5, w: 2.2, d: 2.2 },
+      { id: 'plant', x: -8, z: 8.05, w: 1.1, d: 0.8 }, { id: 'research table', x: -26.7, z: 9.5, w: 1.4, d: 3.6 }, { id: 'break table', x: -6, z: 12.5, w: 2.2, d: 2.2 },
       ...[0, 1.6, 3.2, 4.8].map((a) => ({ id: 'stool', x: -6 + Math.cos(a) * 1.8, z: 12.5 + Math.sin(a) * 1.8, w: 0.7, d: 0.7 })),
       { id: 'fridge', x: -3.6, z: 16.3, w: 1.2, d: 1 }, { id: 'counter', x: 2.5, z: 16.3, w: 9, d: 1 },
-    ];   // as office.js draws them
+    ];   // as office.js draws them; the plant by its leaves
     /** @type {Array<{ id: string | number, x: number, z: number, w: number, d: number }>} */
     const obstacles = [...staffDesks.flatMap((s, i) => [{ id: i, ...desk(s.desk) }, { id: i, ...chair(s.seat) }]), ...furniture];
-    /** Staff desks a walk from A to B passes through, other than the walker's own. @param {any} A @param {any} B @param {number} [own] */
-    function crossed(A, B, own) {
+    const standing = (/** @type {{ x: number, z: number }} */ p) => ({ x: p.x, z: p.z, w: 2 * ARMS, d: 2 * ARMS });
+    /** Ids of the things a walk from A to B passes through, other than the walker's own. @param {any} A @param {any} B @param {Array<{ id: string | number, x: number, z: number, w: number, d: number }>} things @param {string | number} [own] */
+    function crossed(A, B, own, things = obstacles) {
       const pts = [[A.x, A.z], ...route(A, B)], hits = new Set();
       for (let k = 1; k < pts.length; k++) {
         const [x0, z0] = pts[k - 1], [x1, z1] = pts[k], n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.05);
+        const [hx, hz] = Math.abs(x1 - x0) > Math.abs(z1 - z0) ? [BODY, ARMS] : [ARMS, BODY];
         for (let t = 0; t <= n; t++) {
           const p = { x: x0 + (x1 - x0) * t / n, z: z0 + (z1 - z0) * t / n };
-          for (const o of obstacles) if (o.id !== own && Math.abs(p.x - o.x) < o.w / 2 + BODY && Math.abs(p.z - o.z) < o.d / 2 + BODY) hits.add(o.id);
+          for (const o of things) if (o.id !== own && Math.abs(p.x - o.x) < o.w / 2 + hx && Math.abs(p.z - o.z) < o.d / 2 + hz) hits.add(o.id);
         }
       }
       return [...hits];
     }
 
-    it('walks staff to each break-room spot without passing through anyone standing at another', () => {
-      awaySpots.forEach((to, i) => {
-        const pts = [[staffDesks[0].seat.x, staffDesks[0].seat.z], ...route(staffDesks[0].seat, to)];
-        const along = pts.slice(1).flatMap(([x1, z1], k) => { const [x0, z0] = pts[k]; return Array.from({ length: 101 }, (_, t) => [x0 + (x1 - x0) * t / 100, z0 + (z1 - z0) * t / 100]); });
-        for (const [j, o] of awaySpots.entries()) if (j !== i) for (const [x, z] of along) expect(Math.hypot(x - o.x, z - o.z), `spot ${i} via ${j}`).toBeGreaterThan(0.72);
-      });
+    it('walks staff to each Away spot, and bots to the coffee and research spots, without passing through anyone standing at an Away or wander spot', () => {
+      const away = awaySpots.map((s, i) => ({ id: 'away ' + i, ...standing(s) })), wander = [[-1, 7], [8, 6.5]].map(([x, z]) => ({ id: `wander ${x},${z}`, ...standing({ x, z }) }));
+      for (const s of staffDesks) awaySpots.forEach((to, i) => expect(crossed(s.seat, to, 'away ' + i, [...away, ...wander]), `to away ${i}`).toEqual([]));
+      for (const to of [...breakSlots, ...researchSlots]) for (const from of [loungeSeats[0], ...TEAM.filter((t) => t.dept !== 'lead').map((t) => desks[t.id].seat)]) {
+        expect(crossed(from, to, undefined, away), `to ${to.x},${to.z}`).toEqual([]);
+      }
     });
 
     it('walks staff to the Meeting Room, the break room and the lounge without crossing another staff desk or furniture', () => {

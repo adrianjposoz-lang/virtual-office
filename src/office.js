@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEPARTMENTS, TEAM } from './team.js';
-import { FLOOR, LEAD_BOX, DOOR, ZONES, desks, SOFAS, MEETING, meetingSeats, STAFF_ZONE, staffDesks } from './layout.js';
+import { FLOOR, LEAD_BOX, DOOR, ZONES, desks, SOFAS, MEETING, meetingSeats, STAFF_DESK_W, STAFF_ZONE, staffDesks } from './layout.js';
 
 const NORTH = FLOOR.z - FLOOR.d / 2;
 const SOUTH_LABEL_Z = FLOOR.z + FLOOR.d / 2 - 1.4;   // wing names on the wood past the staff desks
@@ -69,7 +69,7 @@ function workstation(parent, dk, st, wDesk, chair, plate) {
   box(parent, 0.8, 0.1, 0.8, chair, st.x, 0.75, st.z);
   box(parent, 0.1, 0.75, 0.1, '#2a2f3b', st.x, 0.37, st.z);
   box(parent, 0.8, 0.9, 0.1, chair, st.x, 1.25, st.z - s * 0.42);
-  box(parent, 0.5, 0.04, 0.16, plate, dk.x + 0.55, 1.07, dk.z + s * 0.3);   // nameplate strip in the owner's colour
+  box(parent, 0.5, 0.04, 0.16, plate, dk.x + Math.min(0.55, wDesk / 2 - 0.3), 1.07, dk.z + s * 0.3);   // nameplate strip in the owner's colour
   return screenMat;
 }
 
@@ -82,7 +82,7 @@ export function buildStaffArea(scene, people) {
   box(group, z.w, 0.03, z.d, new THREE.Color(color).multiplyScalar(0.62), z.x, 0.015, z.z).castShadow = false;
   box(group, z.w - 0.3, 0.04, z.d - 0.3, color, z.x, 0.02, z.z, { map: carpetTex(z.w / 2, z.d / 2) }).castShadow = false;
   floorLabel(group, 'STAFF \u00b7 TEAMS', z.x, SOUTH_LABEL_Z, 4.4, 70, INK);
-  const monitors = people.map((p, i) => workstation(group, staffDesks[i].desk, staffDesks[i].seat, 1.6, new THREE.Color(color).multiplyScalar(0.55), p.look.outfit));
+  const monitors = people.map((p, i) => workstation(group, staffDesks[i].desk, staffDesks[i].seat, STAFF_DESK_W, new THREE.Color(color).multiplyScalar(0.55), p.look.outfit));
   scene.add(group);
   return { group, monitors };
 }
@@ -179,7 +179,7 @@ export function buildOffice(scene) {
   floorLabel(scene, 'BREAK ROOM', 2.5, 10.5, 5.2, 70, INK);
 
   // ---- research area (west wall): a table under three animated screens, west of where the bots stand to read them
-  box(scene, 1.4, 0.1, 3.6, '#a98660', -26.6, 1.0, 9.5); box(scene, 1.2, 1.0, 0.1, '#8d6e4d', -26.6, 0.5, 7.9); box(scene, 1.2, 1.0, 0.1, '#8d6e4d', -26.6, 0.5, 11.1);
+  box(scene, 1.4, 0.1, 3.6, '#a98660', -26.7, 1.0, 9.5); box(scene, 1.2, 1.0, 0.1, '#8d6e4d', -26.7, 0.5, 7.9); box(scene, 1.2, 1.0, 0.1, '#8d6e4d', -26.7, 0.5, 11.1);
   floorLabel(scene, 'RESEARCH', -25.6, SOUTH_LABEL_Z, 3.6, 70, INK);
   // bookshelf: shelves and spines painted on, so it costs one draw
   const books = canvasTex(128, 140, (ctx, W, H) => {
@@ -277,7 +277,7 @@ export function buildOffice(scene) {
     const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.45, 20, 1, true), shadeMat); sh.position.set(x, 2.3, z); scene.add(sh);
     decal(poolMat, x, z, 4, 4);
   };
-  pendant(-6, 12.5, 2.6); pendant(-26.6, 9.5, 1.4); pendant(-24, -13.6, 2.4); pendant(0.8, 15.6, 2); pendant(4.2, 15.6, 2);
+  pendant(-6, 12.5, 2.6); pendant(-26.7, 9.5, 1.3); pendant(-24, -13.6, 2.4); pendant(0.8, 15.6, 2); pendant(4.2, 15.6, 2);
   floorLamp(27.2, -4.6); floorLamp(16.4, 8.6);
 
   // ---- windows: sky panes with a sun patch thrown onto the floor
