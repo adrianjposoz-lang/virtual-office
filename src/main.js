@@ -168,9 +168,10 @@ $('bSim').onclick = () => (sim.on ? stopSim() : startSim());
 // ---------- labels
 function updateNote() {
   const n = $('note'); n.className = '';
-  if (sim.on) n.textContent = 'Simulation: runs in your browser only. Nothing here is real.';
+  if (sim.on) n.textContent = staffBots.length ?   // staff presence stays live in every mode, so the warnings name the bots
+    'Simulation: bots only, in your browser. Staff presence is live.' : 'Simulation: runs in your browser only. Nothing here is real.';
   else if (feedMode === 'live') { n.className = 'live'; n.textContent = (feedStale() ? 'Last update: ' : 'LIVE \u00b7 updated ') + (feedUpdatedAt ? fmtCT(feedUpdatedAt) : '(time unknown)'); }
-  else { n.className = 'demo'; n.textContent = 'DEMO VIEW \u00b7 not connected. Nothing here is real yet.'; }
+  else { n.className = 'demo'; n.textContent = staffBots.length ? 'DEMO VIEW \u00b7 bot feed not connected. The bots here are not real yet.' : 'DEMO VIEW \u00b7 not connected. Nothing here is real yet.'; }
 }
 const feedStale = () => feedMode === 'live' && feedUpdatedAt && Date.now() - feedUpdatedAt > 60 * 60 * 1000;
 
@@ -207,7 +208,7 @@ function placeTags() {
   for (const b of Bot.all) {
     const ghost = b.info.staff && !b.group.visible, at = ghost ? b.seats.seat : b;   // an offline person's name stays over their empty desk
     v.set(at.x, ghost ? 1.9 : 2.9, at.z).project(camera); const vis = v.z < 1 && (b.group.visible || ghost);
-    b.tag.classList.toggle('off', ghost);
+    b.tag.classList.toggle('off', !!ghost);
     const pr = b.status.pr || ''; if (b.tagPr.textContent !== pr) { b.tagPr.textContent = pr; b.tagPr.style.display = pr ? 'block' : 'none'; tagSize.delete(b); }
     b.tag.style.display = vis ? 'block' : 'none';
     b.stillFor = b.moving ? 0 : b.stillFor + 1;
@@ -275,6 +276,7 @@ function showStaff({ updatedAt, staff }) {
     Bot.all = [...bots, ...staffBots];
     keepOut.length = 0; if (staffArea) keepOut.push(STAFF_ZONE);
     for (const b of staffBots) addTag(b, phone() ? b.info.name.split(' ')[0] : b.info.name, '#5f8fa8');
+    updateNote();
   }
   staffBots.forEach((b, i) => {
     const { code, since } = seated[i], p = PRESENCE[code];
