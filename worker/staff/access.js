@@ -9,6 +9,7 @@ export const JWKS_TTL_MS = 10 * 60_000;
 export const KID_REFETCH_MS = 60_000;
 const TEAM_DOMAIN = /^[a-z0-9-]+\.cloudflareaccess\.com$/;
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
+const AUD = SEGMENT;
 const RS256 = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
 /** @type {Verdict} */
 const DENY = { ok: false, status: 403 };
@@ -19,7 +20,7 @@ const UNAVAILABLE = { ok: false, status: 503 };
 export function parseAccessConfig(env) {
   const teamDomain = (env.ACCESS_TEAM_DOMAIN ?? '').trim().toLowerCase().replace(/^https:\/\//, '').replace(/\/$/, '');
   const aud = (env.ACCESS_AUD ?? '').trim();
-  return TEAM_DOMAIN.test(teamDomain) && aud ? { ok: true, teamDomain, aud } : { ok: false };
+  return TEAM_DOMAIN.test(teamDomain) && AUD.test(aud) ? { ok: true, teamDomain, aud } : { ok: false };
 }
 
 /** @param {{ MANAGER_EMAILS?: string }} env @returns {Set<string>} */

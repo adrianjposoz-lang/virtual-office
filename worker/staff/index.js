@@ -25,7 +25,7 @@ const HAS_ROLE = { staff: () => true, manager: isManager };
 const ROUTES = [
   { match: under('/staff'), role: 'staff', handle: (request, env) => env.ASSETS.fetch(request) },
   { match: (path) => path === '/api/staff/status', role: 'staff', handle: () => json({ updatedAt: null, staff: [] }) },
-  { match: under('/api/staff/history'), role: 'manager', handle: () => json({ entries: [] }) },
+  { match: (path) => path.startsWith('/api/staff/history'), role: 'manager', handle: () => json({ entries: [] }) },
 ];
 
 /** @param {Request} request @param {Env} env @returns {Promise<Response>} */

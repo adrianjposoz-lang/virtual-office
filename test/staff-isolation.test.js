@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /** @param {string} dir */
-const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => join(d.parentPath, d.name));
+const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && !d.parentPath.split(/[\\/]/).includes('.wrangler')).map((d) => join(d.parentPath, d.name));
 // worker/staff/test is left out: it asks the staff Worker for /status.json to prove it 404s.
 const shipped = [...filesIn('staff'), ...filesIn('worker/staff').filter((f) => !f.startsWith(join('worker', 'staff', 'test')))];
 

@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['dist/', 'dist-staff/', 'node_modules/', 'worker/.wrangler/'] },
+  { ignores: ['dist/', 'dist-staff/', 'node_modules/', '**/.wrangler/'] },
   js.configs.recommended,
   { languageOptions: { ecmaVersion: 2024, sourceType: 'module' } },
   { files: ['src/**/*.js', 'staff/**/*.js'], languageOptions: { globals: globals.browser } },

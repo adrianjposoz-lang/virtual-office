@@ -131,7 +131,7 @@ describe('signed in', () => {
 });
 
 describe('manager routes', () => {
-  it.each(['/api/staff/history', '/api/staff/history/2026-12-01'])('403s staff on %s', async (path) => {
+  it.each(['/api/staff/history', '/api/staff/history/2026-12-01', '/api/staff/history.json'])('403s staff on %s', async (path) => {
     await expectError(await call(path, { jwt: await token() }), 403);
   });
 
@@ -158,6 +158,8 @@ describe('configuration', () => {
     ['a team domain over http', { ACCESS_TEAM_DOMAIN: `http://${TEAM}` }],
     ['no AUD', { ACCESS_AUD: undefined }],
     ['a blank AUD', { ACCESS_AUD: '  ' }],
+    ['an AUD that is a URL', { ACCESS_AUD: `https://${TEAM}` }],
+    ['an AUD list', { ACCESS_AUD: `${AUD},other-aud` }],
   ])('503s with %s, with or without a valid token', async (_name, patch) => {
     const jwt = await token({ claims: { email: MANAGER } });
     for (const path of ['/staff/', '/api/staff/status', '/api/staff/history']) {
