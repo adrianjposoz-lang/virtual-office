@@ -4,7 +4,7 @@ import { DEPARTMENTS, TEAM } from './team.js';
 import { buildOffice, buildStaffArea } from './office.js';
 import { Bot } from './bot.js';
 import { keepOut, roamTick } from './ambient.js';
-import { desks, breakSlots, researchSlots, loungeSeats, staffDesks, STAFF_ZONE } from './layout.js';
+import { desks, breakSlots, researchSlots, loungeSeats, seatStaff, STAFF_ZONE } from './layout.js';
 import { FEED_TIMEOUT_MS, STAFF_POLL_MS, pollDelay } from './poll.js';
 import { lineFor, stateOf } from '../shared/status.js';
 import { loadFeed } from './feed.js';
@@ -36,7 +36,7 @@ function frameCamera() {
   const aspect = innerWidth / innerHeight, k = Math.tan(THREE.MathUtils.degToRad(19));
   let target, dist;
   if (phone() && aspect < 1) { target = new THREE.Vector3(-5, 0, -7); dist = 9.5 / (k * aspect); }   // closer: desks fill the screen, drag to look around
-  else { target = new THREE.Vector3(0, 0, 0); dist = Math.max(35 / (k * aspect), 50); }
+  else { target = new THREE.Vector3(0, 0, 1.5); dist = Math.max(36.7 / (k * aspect), 52.5); }
   const tilt = (phone() && aspect < 1) ? [0.78, 0.63] : [0.6, 0.8]; camera.position.copy(target).add(new THREE.Vector3(0, tilt[0] * dist, tilt[1] * dist)); controls.target.copy(target); camera.lookAt(target); controls.update();
 }
 frameCamera();
@@ -266,12 +266,12 @@ function drop(g, maps) { scene.remove(g); g.traverse((o) => { o.geometry?.dispos
 function showStaff({ updatedAt, staff }) {
   staffUpdatedAt = updatedAt;
   roster.render(staff, updatedAt);
-  const seated = staff.slice(0, staffDesks.length), key = JSON.stringify(seated.map((s) => [s.slug, s.name, s.role])), moved = key !== staffKey;
+  const seated = seatStaff(staff), key = JSON.stringify(seated.map(({ person: s }) => [s.slug, s.name, s.role])), moved = key !== staffKey;
   if (moved) {   // someone joined, left or was renamed: rebuild the staff area, so desks always follow roster order
     staffKey = key;
     for (const b of staffBots) { drop(b.group, false); b.tag.remove(); tagSize.delete(b); }
     if (staffArea) drop(staffArea.group, true);
-    staffBots = seated.map((s, i) => new Bot({ id: 'staff:' + s.slug, name: s.name, tag: s.name, role: s.role, staff: true, look: lookFor(s.slug), seats: staffDesks[i] }, scene, TEAM.length + i));
+    staffBots = seated.map(({ person: s, seats }, i) => new Bot({ id: 'staff:' + s.slug, name: s.name, tag: s.name, role: s.role, staff: true, look: lookFor(s.slug), seats }, scene, TEAM.length + i));
     staffArea = seated.length ? buildStaffArea(scene, staffBots.map((b) => b.info)) : null;
     Bot.all = [...bots, ...staffBots];
     keepOut.length = 0; if (staffArea) keepOut.push(STAFF_ZONE);
@@ -279,7 +279,7 @@ function showStaff({ updatedAt, staff }) {
     updateNote();
   }
   staffBots.forEach((b, i) => {
-    const { code, since } = seated[i], p = PRESENCE[code];
+    const { code, since } = seated[i].person, p = PRESENCE[code];
     b.live = { state: p.state, line: p.label, code, since, pr: null, lastWorkAt: null };
     b.tagDot.style.background = p.color;
     if (moved) b.snap();

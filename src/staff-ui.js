@@ -23,7 +23,7 @@ export function staffPanel(onHistory) {
   button.onclick = onHistory;
   root.append(head, body, button);
   document.getElementById('left')?.append(root);   // under the status note, however many lines it wraps to
-  if (innerWidth < 700) body.hidden = true;
+  if (innerWidth < 1600 || innerHeight < 1000) body.hidden = true;   // on smaller screens the open list would cover the staff desks
   return {
     /** @param {ReadonlyArray<import('./staff.js').StaffMember>} staff @param {string | null} updatedAt */
     render(staff, updatedAt) {

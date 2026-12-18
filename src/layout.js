@@ -3,7 +3,7 @@ import { DEPARTMENTS, TEAM } from './team.js';
 import { stateOf } from '../shared/status.js';
 import { PRESENCE } from './staff.js';
 
-export const FLOOR = { w: 56, d: 34 };
+export const FLOOR = { w: 56, d: 36, z: 1 };   // z = centre line: the north wall is at -17, the south edge 2 m past the staff desks
 export const CORRIDOR_X = 13;
 export const AISLE_N = -6;     // walkway between the desks and the lead's office wall
 export const AISLE_S = 3.2;    // walkway south of the second row of desks
@@ -55,7 +55,7 @@ export const MEETING = { x: 19.5, z: -11, w: 10, d: 8, table: { w: 8, d: 1.6 } }
 /** @type {any[]} */
 export const meetingSeats = [];
 for (const x of [16.5, 18.5, 20.5, 22.5]) {
-  meetingSeats.push({ x, z: -12.9, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [[24.3, -13.9], [x, -13.9]] });
+  meetingSeats.push({ x, z: -12.9, face: FACE.south, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: [[24.3, -14.05], [x, -14.05]] });   // clear of the chair backs by a walking figure's arms
   meetingSeats.push({ x, z: -9.1, face: FACE.north, sit: true, drop: 0.1, aisle: AISLE_N, area: 'meeting', via: null });
 }
 // When all eight chairs are taken, the rest stand in along the south side, between the chairs.
@@ -66,21 +66,30 @@ export const meetingStands = [15.5, 17.5, 19.5, 21.5, 23.5].map((x) => ({ x, z: 
 export const doorQueue = [[-19.3, -6.45], [-22.5, -5.1], [-24, -5.1], [-25.5, -5.1], [-27, -5.1], [-23.25, -3.6], [-24.75, -3.6], [-26.25, -3.6]]
   .map(([x, z], i) => ({ x, z, face: FACE.north, sit: false, aisle: AISLE_N, area: 'door', knock: i === 0 }));
 
-// Staff desks: the open floor south of Sales, between the research table and the break room. Two rows face each other;
-// the back row is reached down the gap west of each desk (the east end has a plant). Filled west to east, front row first.
-export const STAFF_ZONE = { x: -15.85, z: 6.6, w: 14.7, d: 6 };   // clear of the break-room tile (x > -9, z > 9.6) and the plant at (-8, 8)
-/** @type {Array<{ desk: { x: number, z: number }, seat: any, stand: any }>} */
+// Staff desks: the open floor south of Sales, between the research screens and the break room. Two pods of two facing rows,
+// six desks a row. Every seat but the first row's is reached down the gap west of its desk (the east end has a plant).
+// Filled west to east, row by row from the north.
+export const STAFF_DESK_W = 1.2;   // with the 2.55 m pitch, leaves gaps wider than a walking figure's arms (1.24 m)
+export const STAFF_ZONE = { x: -16.8, z: 10.15, w: 15.4, d: 13.1 };   // clear of the research spots (x = -25.3), the break-room tile (x > -9, z > 9.6) and the plant at (-8, 8)
+/** @type {Array<{ desk: { x: number, z: number }, seat: any }>} */
 export const staffDesks = [];
-for (const back of [false, true]) for (let c = 0; c < 6; c++) {
-  const x = -21.6 + 2.4 * c, deskZ = back ? 7.2 : 6.2, seatZ = back ? 9.1 : 4.3;
+for (const pod of [0, 7.1]) for (const back of [false, true]) for (let c = 0; c < 6; c++) {
+  const x = -22.6 + 2.55 * c, deskZ = pod + (back ? 7.2 : 6.2), seatZ = pod + (back ? 9.1 : 4.3);
   staffDesks.push({ desk: { x, z: deskZ },
-    seat:  { x, z: seatZ, face: back ? FACE.north : FACE.south, sit: true, drop: 0.1, aisle: AISLE_S, area: 'staff', via: back ? [[x - 1.2, seatZ]] : null },
-    stand: back ? { x: x - 1.2, z: 8.2, face: FACE.east, sit: false, aisle: AISLE_S, area: 'stand', via: [[x - 1.2, 8.2]] } : { x: x + 1.2, z: 5.2, face: FACE.west, sit: false, aisle: AISLE_S, area: 'stand', via: null } });
+    seat: { x, z: seatZ, face: back ? FACE.north : FACE.south, sit: true, drop: 0.1, aisle: AISLE_S, area: 'staff', via: back || pod ? [[x - 1.275, seatZ]] : null } });
 }
-// Staff who are Away stand around the break-room table and by the water cooler; anyone past these waits beside their desk.
-// Each spot has its own column, so walking straight down to one never passes through another.
-export const awaySpots = [[-5.2, 9.9, FACE.south], [-4, 10.6, FACE.west], [-2.8, 14.2, FACE.west], [-1.6, 12.5, FACE.west], [5.9, 15.1, FACE.south], [6.8, 13.6, FACE.south]]
-  .map(([x, z, face]) => ({ x, z, face, sit: false, aisle: AISLE_S, area: 'break' }));
+/**
+ * Each person, in roster order, with their staff desk. Anyone past the last desk is listed in the staff panel but not drawn.
+ * @template T @param {ReadonlyArray<T>} staff
+ */
+export const seatStaff = (staff) => staff.slice(0, staffDesks.length).map((person, i) => ({ person, seats: staffDesks[i] }));
+// Staff who are Away stand around the break-room table, at the counter and on the wood past the water cooler. Anyone past these
+// is shown away from their empty desk. Each spot has its own column, at least one figure's arm span (1.25 m) from every other
+// spot's column, the coffee spots' columns and the wander spots, so walking straight down to one never passes through anybody.
+export const awaySpots = [
+  [-6.65, 9.6, FACE.south], [-5.4, 9.6, FACE.south], [-4.15, 10.8, FACE.west], [-2.9, 13, FACE.west], [5.9, 15.1, FACE.south],
+  [9.3, 12.4, FACE.west], [10.55, 11.6, FACE.west], [11.8, 10.8, FACE.west],
+].map(([x, z, face]) => ({ x, z, face, sit: false, aisle: AISLE_S, area: 'break' }));
 
 // Coffee machine spots (break room) and research-screen spots
 export const breakSlots = [0, 1.5, 3, 4.5].map((x) => ({ x, z: 15.1, face: FACE.south, sit: false, aisle: AISLE_S, area: 'break' }));
