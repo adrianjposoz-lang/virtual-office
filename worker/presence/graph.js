@@ -4,7 +4,8 @@ import { toPresence } from './map.js';
 
 /** @typedef {import('./map.js').Presence} Presence */
 /** @typedef {(input: string, init?: RequestInit) => Promise<Response>} FetchLike */
-/** @typedef {{ tenantId: string, clientId: string, clientSecret: string, fetchImpl?: FetchLike, now?: () => number }} Credentials */
+/** @typedef {Map<string, { token: string, refreshAt: number }>} TokenCache */
+/** @typedef {{ tenantId: string, clientId: string, clientSecret: string, fetchImpl?: FetchLike, now?: () => number, tokenCache?: TokenCache }} Credentials */
 /** @typedef {{ presences: Presence[], failedUserIds: string[], errors: string[] }} PollResult */
 
 export const GRAPH_PRESENCE_URL = 'https://graph.microsoft.com/v1.0/communications/getPresencesByUserId';
@@ -17,10 +18,10 @@ const MAX_ATTEMPTS = 4;
 const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** @type {Map<string, { token: string, refreshAt: number }>} */
-const tokenCache = new Map();
+/** @type {TokenCache} */
+const memoryTokenCache = new Map();
 
-export const clearTokenCache = () => tokenCache.clear();
+export const clearTokenCache = () => memoryTokenCache.clear();
 
 /** @param {number} ms */
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,10 +47,10 @@ async function jsonObject(res) {
 }
 
 /**
- * An app-only Graph token, cached in memory until TOKEN_EXPIRY_BUFFER_MS before it expires.
+ * An app-only Graph token, cached (in memory unless tokenCache is given) until TOKEN_EXPIRY_BUFFER_MS before it expires.
  * @param {Credentials & { forceRefresh?: boolean }} creds @returns {Promise<string>}
  */
-export async function getGraphToken({ tenantId, clientId, clientSecret, fetchImpl = fetch, now = Date.now, forceRefresh = false }) {
+export async function getGraphToken({ tenantId, clientId, clientSecret, fetchImpl = fetch, now = Date.now, tokenCache = memoryTokenCache, forceRefresh = false }) {
   const key = `${tenantId}\n${clientId}`;
   const cached = tokenCache.get(key);
   if (!forceRefresh && cached && now() < cached.refreshAt) return cached.token;
@@ -117,8 +118,8 @@ async function postChunk(ids, creds, sleep) {
  * @param {Credentials & { allowedUserIds: ReadonlyArray<string>, sleep?: (ms: number) => Promise<void> }} options
  * @returns {Promise<PollResult>}
  */
-export async function fetchPresencesByUserIds({ tenantId, clientId, clientSecret, allowedUserIds, fetchImpl = fetch, now = Date.now, sleep = defaultSleep }) {
-  const creds = { tenantId, clientId, clientSecret, fetchImpl, now };
+export async function fetchPresencesByUserIds({ tenantId, clientId, clientSecret, allowedUserIds, fetchImpl = fetch, now = Date.now, tokenCache = memoryTokenCache, sleep = defaultSleep }) {
+  const creds = { tenantId, clientId, clientSecret, fetchImpl, now, tokenCache };
   /** @type {Map<string, string>} lowercased id -> id as the caller wrote it */
   const allowed = new Map();
   /** @type {PollResult} */

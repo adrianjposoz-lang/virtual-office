@@ -10,7 +10,9 @@ export const PRESENCE_CODES = Object.freeze(['available', 'busy', 'in_meeting', 
 /** Every Graph `availability` value. Anything else is unrecognised and dropped. */
 const BY_AVAILABILITY = /** @type {Readonly<Record<string, PresenceCode>>} */ (Object.freeze({
   Available: 'available',
+  AvailableIdle: 'away',
   Busy: 'busy',
+  BusyIdle: 'busy',
   DoNotDisturb: 'busy',
   Focusing: 'busy',
   InACall: 'in_meeting',

@@ -11,11 +11,20 @@ class_name = "StatusStore"
 name = "GUARD"
 class_name = "Guard"
 
+[[durable_objects.bindings]]
+name = "PRESENCE"
+class_name = "PresenceStore"
+
 # StatusStore was created by the first (API) deploy, which recorded no migration tag.
 # Only the new class is listed here, so this deploy doesn't try to create StatusStore again.
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Guard"]
 
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["PresenceStore"]
+
+# */5: bot heartbeat. */2: staff presence poll (STAFF_CRON in index.js).
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "*/2 * * * *"]
