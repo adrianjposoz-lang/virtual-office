@@ -221,6 +221,22 @@ describe('certs cache', () => {
     expectPrivate(await call('/api/staff/status', { jwt: await token() }), 200);
     expect(certsFetch).toHaveBeenCalledTimes(3);
   });
+
+  it('lets concurrent requests share one unknown-kid refetch, whether it succeeds or fails', async () => {
+    expectPrivate(await call('/api/staff/status', { jwt: await token() }), 200);
+    vi.setSystemTime(Date.now() + KID_REFETCH_MS);
+    const kid = `rotated-${crypto.randomUUID()}`;
+    certs = { keys: [...certs.keys, { ...certs.keys[0], kid }] };
+    const rotated = await token({ header: { kid } });
+    for (const r of await Promise.all([call('/api/staff/status', { jwt: rotated }), call('/api/staff/status', { jwt: rotated })])) expectPrivate(r, 200);
+    expect(certsFetch).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(Date.now() + KID_REFETCH_MS);
+    certsFetch.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
+    const unknown = await token({ header: { kid: `unknown-${crypto.randomUUID()}` } });
+    for (const r of await Promise.all([call('/api/staff/status', { jwt: unknown }), call('/api/staff/status', { jwt: unknown })])) await expectError(r, 503);
+    expect(certsFetch).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('not a staff path', () => {

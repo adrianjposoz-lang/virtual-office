@@ -2,7 +2,7 @@
 
 /** @typedef {{ ok: true, teamDomain: string, aud: string } | { ok: false }} AccessConfig */
 /** @typedef {{ ok: true, email: string } | { ok: false, status: 403 | 503 }} Verdict */
-/** @typedef {{ at: number, checkedAt: number, keys: Promise<Map<string, CryptoKey>> }} Jwks */
+/** @typedef {{ at: number, checkedAt: number, keys: Promise<Map<string, CryptoKey>>, refetch?: Promise<Map<string, CryptoKey>> }} Jwks */
 
 export const MAX_TOKEN_LENGTH = 8192;
 export const JWKS_TTL_MS = 10 * 60_000;
@@ -71,16 +71,17 @@ function loadJwks(teamDomain, now) {
   return entry.keys;
 }
 
-/** An unknown kid refetches at most once per KID_REFETCH_MS, and a failed refetch keeps the cached set. @param {string} teamDomain @param {string} kid @param {number} now */
+/** An unknown kid refetches at most once per KID_REFETCH_MS, concurrent requests share that refetch, and a failed refetch keeps the cached set. @param {string} teamDomain @param {string} kid @param {number} now */
 async function keyFor(teamDomain, kid, now) {
   const cached = jwksCache.get(teamDomain);
   if (!cached || now - cached.at >= JWKS_TTL_MS) return (await loadJwks(teamDomain, now)).get(kid);
   const key = (await cached.keys).get(kid);
-  if (key || now - cached.checkedAt < KID_REFETCH_MS) return key;
-  cached.checkedAt = now;
-  const keys = await fetchKeys(teamDomain);
-  jwksCache.set(teamDomain, { at: now, checkedAt: now, keys: Promise.resolve(keys) });
-  return keys.get(kid);
+  if (key) return key;
+  if (!cached.refetch && now - cached.checkedAt >= KID_REFETCH_MS) {
+    cached.checkedAt = now;
+    cached.refetch = fetchKeys(teamDomain).then((keys) => { Object.assign(cached, { at: now, keys: Promise.resolve(keys) }); return keys; }).finally(() => { cached.refetch = undefined; });
+  }
+  return (await (cached.refetch ?? cached.keys)).get(kid);
 }
 
 /**
