@@ -21,32 +21,78 @@ const polledAt = (sql) => { const v = getMeta(sql, 'polled_at'); return v === nu
 /** @param {string} day @param {DayRollup} [r] @returns {StaffDay} */
 const staffDay = (day, r) => ({ day, firstSeenAt: r?.firstSeenAt ?? null, lastSeenAt: r?.lastSeenAt ?? null, onlineMinutes: r?.onlineMinutes ?? 0, meetingMinutes: r?.meetingMinutes ?? 0, segments: r?.segments ?? [] });
 
+/** A day is closed this long after the next one starts, so a slow last poll still lands in it. */
+const CLOSE_GRACE_MS = 10 * 60_000;
+
 /**
  * The same rule as pruneTransitions: keep RETENTION_DAYS local days, today included. Each user's newest older row is
- * re-dated to the cutoff so the oldest day knows its starting code; the user's other older rows are deleted. Idempotent.
- * @param {SqlStorage} sql @param {number} now
+ * re-dated to the cutoff so the oldest day knows its starting code; the user's other older rows and older stored days
+ * are deleted. Idempotent. @param {SqlStorage} sql @param {string} firstDay the oldest day kept
  */
-function prune(sql, now) {
-  const cutoff = startOfDay(addDays(dayOf(iso(now)), 1 - RETENTION_DAYS));
+function prune(sql, firstDay) {
+  const cutoff = startOfDay(firstDay);
   sql.exec(`DELETE FROM transitions WHERE rowid IN (SELECT id FROM (SELECT rowid AS id, row_number() OVER (PARTITION BY user_id ORDER BY changed_at DESC, rowid DESC) AS n
     FROM transitions WHERE changed_at < ?) WHERE n > 1)`, cutoff);
   sql.exec('UPDATE transitions SET changed_at = ? WHERE changed_at < ?', cutoff, cutoff);
+  sql.exec('DELETE FROM days WHERE day < ?', firstDay);
 }
 
-/** One instance ("staff"): a change-only transition log, each user's latest code, the last poll time and the Graph token. */
+/**
+ * userIds' rollups of one local day: each user's last code before it (one indexed row each) plus the day's changes,
+ * counted up to `until`, the last successful poll.
+ * @param {SqlStorage} sql @param {string[]} userIds @param {string} day @param {number} until @returns {Map<string, StaffDay>}
+ */
+function rollupDay(sql, userIds, day, until) {
+  const start = startOfDay(day), wanted = new Set(userIds), rows = /** @type {Array<{ user_id: string, code: PresenceCode, changed_at: number }>} */ ([]);
+  for (const id of userIds) rows.push(.../** @type {typeof rows} */ (sql.exec('SELECT user_id, code, changed_at FROM transitions WHERE user_id = ? AND changed_at < ? ORDER BY changed_at DESC, rowid DESC LIMIT 1', id, start).toArray()));
+  // Filtering ids in SQL would pick the per-user index and a sort, which counts every row read twice.
+  const ofDay = /** @type {typeof rows} */ (sql.exec('SELECT user_id, code, changed_at FROM transitions WHERE changed_at >= ? AND changed_at < ? ORDER BY changed_at, rowid', start, startOfDay(addDays(day, 1))).toArray());
+  rows.push(...ofDay.filter((r) => wanted.has(r.user_id)));
+  const transitions = rows.map((r) => ({ userId: r.user_id, code: r.code, changedAt: iso(r.changed_at) }));
+  return new Map(dailyRollup(transitions, day, { until: iso(until) }).map((r) => [r.userId, staffDay(day, r)]));
+}
+
+/**
+ * Store the served JSON of every finished day from max(closed_through + 1, firstDay) on, for everyone in `latest`, so
+ * history reads one row per person per finished day. Idempotent; before any successful poll it only moves closed_through.
+ * @param {SqlStorage} sql @param {number} now @param {string} firstDay
+ */
+function closeDays(sql, now, firstDay) {
+  const last = addDays(dayOf(iso(now - CLOSE_GRACE_MS)), -1), through = getMeta(sql, 'closed_through'), until = polledAt(sql);
+  const after = through === null ? firstDay : addDays(through, 1), from = after > firstDay ? after : firstDay;
+  if (from > last) return;
+  if (until !== null) {
+    const ids = /** @type {Array<{ user_id: string }>} */ (sql.exec('SELECT user_id FROM latest').toArray()).map((r) => r.user_id);
+    for (let day = from; day <= last; day = addDays(day, 1)) {
+      const byId = rollupDay(sql, ids, day, until);
+      for (const id of ids) sql.exec('INSERT OR REPLACE INTO days VALUES (?, ?, ?)', day, id, JSON.stringify(byId.get(id) ?? staffDay(day)));
+    }
+  }
+  sql.exec("INSERT OR REPLACE INTO meta VALUES ('closed_through', ?)", last);
+}
+
+/**
+ * One instance ("staff"): a change-only transition log, each user's latest code, each finished day's rollup, the last
+ * poll time and the Graph token.
+ */
 export class PresenceStore extends DurableObject {
+  /** @type {{ key: string, result: { updatedAt: number | null, perUser: string[] } } | null} */
+  memo = null;
+
   /** @param {DurableObjectState} ctx @param {Cloudflare.Env} env */
   constructor(ctx, env) {
     super(ctx, env);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS transitions (user_id TEXT NOT NULL, code TEXT NOT NULL, changed_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS transitions_changed_at ON transitions (changed_at);
+      CREATE INDEX IF NOT EXISTS transitions_user ON transitions (user_id, changed_at);
       CREATE TABLE IF NOT EXISTS latest (user_id TEXT PRIMARY KEY, code TEXT NOT NULL, since INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS days (day TEXT NOT NULL, user_id TEXT NOT NULL, rollup TEXT NOT NULL, PRIMARY KEY (day, user_id));
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   }
 
   /**
-   * Poll Graph for userIds as of `now` (ms), record only changes, keep the token for the next poll, then prune.
-   * The summary holds counts and status-only errors, never ids.
+   * Poll Graph for userIds as of `now` (ms), record only changes, keep the token for the next poll, then prune and
+   * close finished days. The summary holds counts and status-only errors, never ids.
    * @param {GraphCreds} creds @param {string[]} userIds @param {number} now
    */
   async poll(creds, userIds, now) {
@@ -74,7 +120,9 @@ export class PresenceStore extends DurableObject {
         sql.exec("INSERT OR REPLACE INTO meta VALUES ('polled_at', ?)", String(now));
         changed = transitions.length;
       }
-      prune(sql, now);
+      const firstDay = addDays(dayOf(iso(now)), 1 - RETENTION_DAYS);
+      prune(sql, firstDay);
+      closeDays(sql, now, firstDay);
     });
     return { polled: presences.length, changed, failed: failedUserIds.length, errors: [...new Set(errors)] };
   }
@@ -87,17 +135,27 @@ export class PresenceStore extends DurableObject {
   }
 
   /**
-   * For each of userIds, in order, a rollup of each of the `days` local days ending today, oldest first.
-   * Runs here rather than in the Worker, whose CPU limit is far lower.
+   * For each of userIds, in order, the JSON array text of its rollups of the `days` local days ending today, oldest
+   * first. Closed days are stored text, joined unparsed; only days after closed_through are rolled up here. The last
+   * result is reused until the next successful poll or local day, so a repeat reads one row.
    * @param {string[]} userIds @param {number} days @param {number} now
    */
   history(userIds, days, now) {
-    const sql = this.ctx.storage.sql, updatedAt = polledAt(sql), today = dayOf(iso(now));
+    const sql = this.ctx.storage.sql, updatedAt = polledAt(sql), today = dayOf(iso(now)), key = JSON.stringify([userIds, days, updatedAt, today]);
+    if (this.memo?.key === key) return this.memo.result;
     const dayList = Array.from({ length: days }, (_, i) => addDays(today, i + 1 - days));
-    if (updatedAt === null) return { updatedAt, perUser: userIds.map(() => dayList.map((day) => staffDay(day))) };
-    const rows = /** @type {Array<{ user_id: string, code: PresenceCode, changed_at: number }>} */ (sql.exec('SELECT user_id, code, changed_at FROM transitions WHERE user_id IN (SELECT value FROM json_each(?)) ORDER BY changed_at, rowid', JSON.stringify(userIds)).toArray());
-    const transitions = rows.map((r) => ({ userId: r.user_id, code: r.code, changedAt: iso(r.changed_at) }));
-    const byDay = dayList.map((day) => new Map(dailyRollup(transitions, day, { until: iso(updatedAt) }).map((r) => [r.userId, r])));
-    return { updatedAt, perUser: userIds.map((id) => dayList.map((day, i) => staffDay(day, byDay[i].get(id)))) };
+    /** @type {Map<string, string>} `${day} ${userId}` -> stored rollup JSON */
+    const stored = new Map();
+    /** @type {Map<string, Map<string, StaffDay>>} */
+    const live = new Map();
+    if (updatedAt !== null) {
+      const rows = /** @type {Array<{ day: string, user_id: string, rollup: string }>} */ (sql.exec('SELECT day, user_id, rollup FROM days WHERE day >= ? AND user_id IN (SELECT value FROM json_each(?))', dayList[0], JSON.stringify(userIds)).toArray());
+      for (const r of rows) stored.set(`${r.day} ${r.user_id}`, r.rollup);
+      const closed = getMeta(sql, 'closed_through') ?? '';
+      for (const day of dayList) if (day > closed) live.set(day, rollupDay(sql, userIds, day, updatedAt));
+    }
+    const perUser = userIds.map((id) => `[${dayList.map((day) => stored.get(`${day} ${id}`) ?? JSON.stringify(live.get(day)?.get(id) ?? staffDay(day))).join(',')}]`);
+    this.memo = { key, result: { updatedAt, perUser } };
+    return this.memo.result;
   }
 }

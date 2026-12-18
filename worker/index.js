@@ -21,8 +21,10 @@ export const LIMITS = Object.freeze({
 });
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'content-type' };
+/** @param {string} text JSON text @param {number} [status] @param {Record<string, string>} [extra] */
+const jsonText = (text, status = 200, extra = {}) => new Response(text, { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
 /** @param {unknown} obj @param {number} [status] @param {Record<string, string>} [extra] */
-const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
+const json = (obj, status, extra) => jsonText(JSON.stringify(obj), status, extra);
 const tooMany = () => json({ error: 'too many requests' }, 429, { 'retry-after': '60' });
 /** @param {number | null | undefined} t */
 const isoTime = (t) => (t == null ? null : new Date(t).toISOString());
@@ -229,14 +231,16 @@ async function getStaffStatus(env) {
   return json({ updatedAt: isoTime(v.updatedAt), staff: config.roster.map(({ id, slug, name, role }) => ({ slug, name, role, code: byId.get(id)?.code ?? null, since: isoTime(byId.get(id)?.since) })) }, 200, CORS);
 }
 
-/** @param {URL} url @param {Env} env */
+/** The days arrays arrive as JSON text and are spliced in, never parsed: the body is too big for the Worker's CPU limit. @param {URL} url @param {Env} env */
 async function getStaffHistory(url, env) {
   const n = Math.trunc(Number(url.searchParams.get('days') || NaN));
   const days = Number.isNaN(n) ? RETENTION_DAYS : Math.min(Math.max(n, 1), RETENTION_DAYS);
   const config = staffConfig(env);
   if (!config) return json({ updatedAt: null, timeZone: TIME_ZONE, days, staff: [] }, 200, CORS);
   const v = await presenceStore(env).history(config.roster.map((m) => m.id), days, Date.now());
-  return json({ updatedAt: isoTime(v.updatedAt), timeZone: TIME_ZONE, days, staff: config.roster.map(({ slug, name, role }, i) => ({ slug, name, role, days: v.perUser[i] })) }, 200, CORS);
+  const open = (/** @type {object} */ o) => JSON.stringify(o).slice(0, -1);
+  const staff = config.roster.map(({ slug, name, role }, i) => `${open({ slug, name, role })},"days":${v.perUser[i]}}`);
+  return jsonText(`${open({ updatedAt: isoTime(v.updatedAt), timeZone: TIME_ZONE, days })},"staff":[${staff.join(',')}]}`, 200, CORS);
 }
 
 /** Logs counts and status-only errors, never ids, names or the token. @param {Env} env @param {number} now */

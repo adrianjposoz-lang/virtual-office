@@ -55,6 +55,17 @@ function mockGraph(reply) {
   return { graph, spy };
 }
 
+/** The i-th (1 to 20) of a seeded day's changes: available and in_meeting by turns, then offline. @param {number} i */
+const seededCode = (i) => (i === 20 ? 'offline' : i % 2 ? 'available' : 'in_meeting');
+/**
+ * What history must serve for a day that starts offline and has seededCode(i) from base + i * step: 19 steps online,
+ * 9 of them in meetings, then offline until `end`. @param {number} dayStart @param {number} base @param {number} step @param {number} end
+ */
+const seededDay = (dayStart, base, step, end) => ({
+  day: dayOf(iso(dayStart)), firstSeenAt: iso(base + step), lastSeenAt: iso(base + 20 * step), onlineMinutes: Math.round((19 * step) / MIN), meetingMinutes: Math.round((9 * step) / MIN),
+  segments: [{ code: 'offline', start: iso(dayStart), end: iso(base + step) }, ...Array.from({ length: 20 }, (_, k) => ({ code: seededCode(k + 1), start: iso(base + (k + 1) * step), end: iso(k === 19 ? end : base + (k + 2) * step) }))],
+});
+
 /** @param {number} scheduledTime @param {Cloudflare.Env} [e] @param {string} [cron] */
 async function tick(scheduledTime, e = staffEnv, cron = '*/2 * * * *') {
   const ctx = createExecutionContext();
@@ -70,9 +81,9 @@ const staffStore = () => env.PRESENCE.get(env.PRESENCE.idFromName('staff'));
 /** Every row of every table, as stored. */
 const dump = () => runInDurableObject(staffStore(), (_i, state) => {
   const all = (/** @type {string} */ table, /** @type {string} */ order) => state.storage.sql.exec(`SELECT * FROM ${table} ORDER BY ${order}`).toArray();
-  return { transitions: all('transitions', 'rowid'), latest: all('latest', 'user_id'), meta: all('meta', 'key') };
+  return { transitions: all('transitions', 'rowid'), latest: all('latest', 'user_id'), meta: all('meta', 'key'), days: all('days', 'day, user_id') };
 });
-const EMPTY = { transitions: [], latest: [], meta: [] };
+const EMPTY = { transitions: [], latest: [], meta: [], days: [] };
 
 /** @type {import('vitest').MockInstance<typeof console.log>} */
 let log;
@@ -103,7 +114,7 @@ describe('staff poll', () => {
       { user_id: guid(2), code: 'offline', since: t + 4 * MIN },
       { user_id: guid(3), code: 'away', since: t },
     ]);
-    expect(db.meta.map((r) => r.key).sort()).toEqual(['graph_token', 'polled_at']);
+    expect(db.meta.map((r) => r.key).sort()).toEqual(['closed_through', 'graph_token', 'polled_at']);
     expect(JSON.stringify(db)).not.toMatch(FREE_TEXT);
     expect(JSON.stringify(db)).not.toContain(guid(99));
     expect(graph.sent).toHaveLength(3);
@@ -239,6 +250,35 @@ describe('GET /api/staff/history', () => {
     expect(days.map((/** @type {any} */ d) => d.day)).toEqual([...new Set(days.map((/** @type {any} */ d) => d.day))].sort());
     expect(body.staff[1].days.every((/** @type {any} */ d) => d.firstSeenAt === null && d.onlineMinutes === 0 && d.segments.length === 0)).toBe(true);
     expect(text).not.toMatch(LEAK);
+  });
+
+  it('serves stored finished days plus today live, reading about one row per person per stored day, then one row until the next poll', async () => {
+    const t = Date.now(), today = localDayStart(t, 0), step = Math.floor((t - today) / 21), ids = ROSTER.map((p) => p.id);
+    await runInDurableObject(staffStore(), (_i, state) => {
+      const sql = state.storage.sql;
+      // Yesterday is left empty: a tick in the first minutes after midnight does not close it yet.
+      for (let back = RETENTION_DAYS - 1; back >= 0; back--) {
+        const start = localDayStart(t, back);
+        if (back !== 1) ids.forEach((id, u) => { for (let i = 1; i <= 20; i++) sql.exec('INSERT INTO transitions VALUES (?, ?, ?)', id, seededCode(i), back ? start + u * MIN + i * HOUR : start + i * step); });
+      }
+      for (const id of ids) sql.exec('INSERT INTO latest VALUES (?, ?, ?)', id, 'offline', today + 20 * step);
+      sql.exec("INSERT INTO meta VALUES ('polled_at', ?)", String(t));
+    });
+    mockGraph([]);
+    await tick(t);
+    const reads = await runInDurableObject(staffStore(), (instance, state) => {
+      const sql = state.storage.sql, exec = sql.exec, cursors = /** @type {SqlStorageCursor<any>[]} */ ([]);
+      sql.exec = /** @type {typeof exec} */ ((/** @type {[string, ...unknown[]]} */ ...args) => { const c = exec.apply(sql, args); cursors.push(c); return c; });
+      const read = () => { cursors.length = 0; instance.history(ids, RETENTION_DAYS, t); return cursors.reduce((n, c) => n + c.rowsRead, 0); };
+      try { return [read(), read()]; } finally { sql.exec = exec; }
+    });
+    expect(reads[0]).toBeLessThan((RETENTION_DAYS - 1) * ids.length + 20 * ids.length + ids.length + 10);
+    expect(reads[1]).toBeLessThanOrEqual(2);
+
+    const body = await getJson('/api/staff/history');
+    const fifth = localDayStart(t, 5);
+    expect(body.staff.map((/** @type {any} */ s) => s.days.at(-6))).toEqual(ids.map((_id, u) => seededDay(fifth, fifth + u * MIN, HOUR, localDayStart(t, 4))));
+    expect(body.staff.map((/** @type {any} */ s) => s.days.at(-1))).toEqual(ids.map(() => seededDay(today, today, step, t)));
   });
 
   it.each([['days=0', 1], ['days=999', 30], ['days=abc', 30], ['days=-5', 1], ['days=7.9', 7], ['', 30]])('serves ?%s as %i days', async (query, n) => {
