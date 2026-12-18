@@ -42,7 +42,7 @@ describe('where staff appear', () => {
     const things = staffDesks.flatMap((s) => [desk(s.desk), chair(s.seat)]);
     for (const t of things) expect(overlap(t, { ...STAFF_ZONE, w: STAFF_ZONE.w - 0.6, d: STAFF_ZONE.d - 0.6 }) && Math.abs(t.x - STAFF_ZONE.x) <= STAFF_ZONE.w / 2 && Math.abs(t.z - STAFF_ZONE.z) <= STAFF_ZONE.d / 2).toBe(true);
     for (let i = 0; i < things.length; i++) for (let j = i + 1; j < things.length; j++) expect(overlap(things[i], things[j])).toBe(false);
-    for (const z of [...Object.values(ZONES), MEETING]) expect(overlap(STAFF_ZONE, z)).toBe(false);
+    for (const z of [...Object.values(ZONES), MEETING, { x: -0.5, z: 13.3, w: 17, d: 7.4 }, { x: -8, z: 8, w: 0.8, d: 0.8 }]) expect(overlap(STAFF_ZONE, z)).toBe(false);   // plus the break-room tile and the plant
     for (const b of TEAM) expect(overlap(STAFF_ZONE, desk(desks[b.id].desk))).toBe(false);
   });
 
@@ -102,19 +102,21 @@ describe('history', () => {
     expect(staff[0].days.map((d) => [d.day, d.segments.length])).toEqual([['2026-12-17', 0], ['2026-12-16', 1], ['2026-12-15', 0]]);
   });
 
-  it('places segments on a Central-time 24-hour bar and formats online hours and meeting time', () => {
-    const [work, late] = timeline([{ code: 'busy', start: '2026-12-16T15:00:00Z', end: '2026-12-16T23:00:00Z' }, { code: 'offline', start: '2026-12-17T03:00:00Z', end: '2026-12-17T06:00:00Z' }]);
+  it('places segments on the day\'s bar and formats online hours and meeting time', () => {
+    const [work, late] = timeline([{ code: 'busy', start: '2026-12-16T15:00:00Z', end: '2026-12-16T23:00:00Z' }, { code: 'offline', start: '2026-12-17T03:00:00Z', end: '2026-12-17T06:00:00Z' }], '2026-12-16');
     expect(work).toMatchObject({ code: 'busy', left: 37.5 });
     expect(work.width).toBeCloseTo(33.333, 2);
     expect(late.left + late.width).toBeCloseTo(100, 5);
     expect([hours(450), hours(0), duration(80), duration(45)]).toEqual(['7.5', '0.0', '1 h 20 m', '45 m']);
   });
 
-  it('fills midnight to midnight on the 23- and 25-hour daylight-saving days', () => {
-    const at = (/** @type {any[]} */ s) => s.map((x) => [x.code, Math.round(x.left * 14.4), Math.round((x.left + x.width) * 14.4)]);
-    expect(at(timeline([{ code: 'available', start: '2027-03-14T06:00:00Z', end: '2027-03-15T05:00:00Z' }]))).toEqual([['available', 0, 1440]]);
-    expect(at(timeline([{ code: 'offline', start: '2027-03-14T06:00:00Z', end: '2027-03-14T13:00:00Z' }, { code: 'busy', start: '2027-03-14T13:00:00Z', end: '2027-03-14T22:00:00Z' }]))).toEqual([['offline', 0, 480], ['busy', 480, 1020]]);
-    expect(at(timeline([{ code: 'busy', start: '2027-11-07T05:00:00Z', end: '2027-11-08T06:00:00Z' }]))).toEqual([['busy', 0, 1440]]);
+  it.each([['2027-03-14', '2027-03-14T05:00:00Z', 23], ['2027-11-07', '2027-11-07T04:00:00Z', 25]])('fills %s (a %s-hour day) end to end with no gap or overlap', (day, _midnight, h) => {
+    const t0 = Date.parse(_midnight) + 3_600_000, iso = (/** @type {number} */ hh) => new Date(t0 + hh * 3_600_000).toISOString();
+    const bars = timeline([{ code: 'offline', start: iso(0), end: iso(1.5) }, { code: 'busy', start: iso(1.5), end: iso(2.25) }, { code: 'available', start: iso(2.25), end: iso(h) }], day);
+    expect(bars[0].left).toBe(0);
+    for (let i = 1; i < bars.length; i++) expect(bars[i].left).toBeCloseTo(bars[i - 1].left + bars[i - 1].width, 9);
+    const last = bars[bars.length - 1];
+    expect(last.left + last.width).toBeCloseTo(100, 9);
   });
 
   it('dates a "since" time that was not today', () => {
@@ -127,6 +129,13 @@ describe('demo fixture (dev server and tests only)', () => {
   it('shows someone in each of the five states', () => {
     expect(new Set(parseStaffStatus(demoStatus(NOW)).staff.map((s) => s.code))).toEqual(new Set(Object.keys(PRESENCE)));
     expect(parseStaffStatus(demoStatus(NOW)).staff).toHaveLength(DEMO_STAFF.length);
+  });
+
+  it('starts every demo day at Central midnight in daylight time too', () => {
+    const july = Date.parse('2026-07-15T05:30:00Z');   // 12:30 AM CDT
+    const days = parseStaffHistory(demoHistory(july)).staff[0].days;
+    expect(timeline(days[1].segments, days[1].day)[0].left).toBe(0);
+    expect(days[0].segments).toEqual([{ code: 'offline', start: '2026-07-15T05:00:00.000Z', end: '2026-07-15T05:30:00.000Z' }]);
   });
 
   it('gives everyone 30 consistent days: online hours fit between first and last seen, meetings fit in online time', () => {

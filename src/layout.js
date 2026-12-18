@@ -66,14 +66,14 @@ export const doorQueue = [[-19.3, -6.45], [-22.5, -5.1], [-24, -5.1], [-25.5, -5
 
 // Staff desks: the open floor south of Sales, between the research table and the break room. Two rows face each other;
 // the back row is reached down the gap west of each desk (the east end has a plant). Filled west to east, front row first.
-export const STAFF_ZONE = { x: -15.6, z: 7.1, w: 15.2, d: 6.2 };
+export const STAFF_ZONE = { x: -15.85, z: 6.6, w: 14.7, d: 6 };   // clear of the break-room tile (x > -9, z > 9.6) and the plant at (-8, 8)
 /** @type {Array<{ desk: { x: number, z: number }, seat: any, stand: any }>} */
 export const staffDesks = [];
 for (const back of [false, true]) for (let c = 0; c < 6; c++) {
-  const x = -21.6 + 2.4 * c, deskZ = back ? 7.6 : 6.6, seatZ = back ? 9.5 : 4.7;
+  const x = -21.6 + 2.4 * c, deskZ = back ? 7.2 : 6.2, seatZ = back ? 9.1 : 4.3;
   staffDesks.push({ desk: { x, z: deskZ },
     seat:  { x, z: seatZ, face: back ? FACE.north : FACE.south, sit: true, drop: 0.1, aisle: AISLE_S, area: 'staff', via: back ? [[x - 1.2, seatZ]] : null },
-    stand: back ? { x: x - 1.2, z: 8.6, face: FACE.east, sit: false, aisle: AISLE_S, area: 'stand', via: [[x - 1.2, 8.6]] } : { x: x + 1.2, z: 5.6, face: FACE.west, sit: false, aisle: AISLE_S, area: 'stand', via: null } });
+    stand: back ? { x: x - 1.2, z: 8.2, face: FACE.east, sit: false, aisle: AISLE_S, area: 'stand', via: [[x - 1.2, 8.2]] } : { x: x + 1.2, z: 5.2, face: FACE.west, sit: false, aisle: AISLE_S, area: 'stand', via: null } });
 }
 // Staff who are Away stand around the break-room table and by the water cooler; anyone past these waits beside their desk.
 // Each spot has its own column, so walking straight down to one never passes through another.
