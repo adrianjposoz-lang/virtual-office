@@ -20,15 +20,15 @@
     "three": "^0.170.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.12.1",
+    "@cloudflare/vitest-plugin": "^1.13.1",
     "@cloudflare/workers-types": "^5.20261216.1",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
-    "typescript": "^7.0.2",
-    "vite": "^6.0.0",
-    "vitest": "^4.1.12",
-    "wrangler": "^4.175.0"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.1"
   }
 }
