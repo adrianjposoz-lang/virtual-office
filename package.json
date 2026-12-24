@@ -17,7 +17,7 @@
     "worker:dev": "wrangler dev --config worker/wrangler.toml"
   },
   "dependencies": {
-    "three": "^0.170.0"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.12.1",
